@@ -2705,7 +2705,7 @@
     if (changed) { scheduleSave(); fullRender(); }
   }
 
-  // 清理孤儿资源：不再被任何块引用的 KerNote.File 副本连文件一起删掉
+  // 清理孤儿资源记录（只清记录，不再自动删除磁盘文件，避免误删）
   async function cleanupOrphanAssets() {
     const used = new Set();
     for (const b of state.doc.blocks) {
@@ -2716,14 +2716,31 @@
     let changed = false;
     for (const id of Object.keys(assets)) {
       if (used.has(id)) continue;
-      const a = assets[id];
-      if (a && a.path && /[\\/]KerNote\.File[\\/]/i.test(a.path) && window.ipc) {
-        try { await ipc('deleteasset', a.path); } catch (e) { /* 忽略 */ }
-      }
       delete assets[id];
       changed = true;
     }
     if (changed) scheduleSave();
+  }
+
+  // 校验/恢复所有被引用的资源文件：存在则备份一份到 %APPDATA%\KerNote\asset-backup，
+  // 丢失则从备份自动还原回原路径
+  async function restoreAssets() {
+    if (!window.ipc) return;
+    const assets = state.doc.assets || {};
+    let restored = 0;
+    for (const id of Object.keys(assets)) {
+      const a = assets[id];
+      if (!a || !a.path) continue;
+      try {
+        const r = await ipc('restoreasset', a.path);
+        if (r === 'restored') restored++;
+      } catch (e) { /* 忽略单个失败 */ }
+    }
+    if (restored > 0) {
+      fullRender();
+      updateProps();
+      showToast('已从备份恢复 ' + restored + ' 个丢失的资源文件');
+    }
   }
 
   // 来自 Rust 外壳的文件拖放
@@ -4886,7 +4903,7 @@
     // 离开前保存
     window.addEventListener('beforeunload', saveNow);
     initTooltips();
-    migrateTempAssets().then(() => cleanupOrphanAssets());
+    migrateTempAssets().then(() => cleanupOrphanAssets()).then(() => restoreAssets());
   }
 
   init();

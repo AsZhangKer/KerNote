@@ -274,6 +274,79 @@ fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+// ============ 资源备份（防 KerNote.File / 原文件丢失） ============
+fn backup_dir() -> PathBuf {
+    data_dir().join("asset-backup")
+}
+
+fn fnv_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// 把资源文件内容备份一份到 %APPDATA%\KerNote\asset-backup\<hash>_<name>
+fn backup_asset_bytes(name: &str, bytes: &[u8]) {
+    let clean: String = name
+        .chars()
+        .map(|c| if "\\/:*?\"<>|\0".contains(c) { '_' } else { c })
+        .collect();
+    let dir = backup_dir();
+    let _ = fs::create_dir_all(&dir);
+    let target = dir.join(format!("{:016x}_{}", fnv_hash(bytes), clean));
+    if !target.exists() {
+        let _ = fs::write(&target, bytes);
+    }
+}
+
+/// 校验/恢复一个资源文件：
+///  - 文件在：顺手做一次备份，返回 "ok"
+///  - 文件丢了但备份里有：复制回原路径，返回 "restored"
+///  - 都没有：返回 "missing"
+fn restore_asset_file(path_str: &str) -> &'static str {
+    let p = Path::new(path_str);
+    if p.is_file() {
+        if let (Some(name), Ok(bytes)) = (p.file_name().and_then(|s| s.to_str()), fs::read(p)) {
+            backup_asset_bytes(name, &bytes);
+        }
+        return "ok";
+    }
+    let name = match p.file_name().and_then(|s| s.to_str()) {
+        Some(n) => n,
+        None => return "missing",
+    };
+    let suffix = format!("_{name}");
+    let dir = backup_dir();
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for ent in rd.flatten() {
+            let pth = ent.path();
+            let fname = pth.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if fname.ends_with(&suffix) {
+                if let Ok(md) = ent.metadata() {
+                    if let Ok(mt) = md.modified() {
+                        if best.as_ref().map(|(t, _)| mt > *t).unwrap_or(true) {
+                            best = Some((mt, pth));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some((_, src)) = best {
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::copy(&src, p).is_ok() {
+            return "restored";
+        }
+    }
+    "missing"
+}
+
 /// KerNote.File 的基准目录：给了 dir（.knf 所在目录）就用它，否则用 exe 所在目录
 fn asset_base_dir(dir: &str) -> PathBuf {
     if !dir.trim().is_empty() {
@@ -325,6 +398,8 @@ fn save_asset_from_data_url(dir: &str, name: &str, data_url: &str) -> Result<Str
         n += 1;
     }
     fs::write(&target, &bytes).map_err(|e| format!("写入失败: {e}"))?;
+    let tname = target.file_name().and_then(|s| s.to_str()).unwrap_or("asset");
+    backup_asset_bytes(tname, &bytes);
     Ok(target.to_string_lossy().into_owned().replace('\\', "/"))
 }
 
@@ -353,6 +428,10 @@ fn import_asset_to_folder(dir: &str, src: &str) -> Result<String, String> {
         n += 1;
     }
     fs::copy(srcp, &target).map_err(|e| format!("复制失败: {e}"))?;
+    if let Ok(bytes) = fs::read(&target) {
+        let tname = target.file_name().and_then(|s| s.to_str()).unwrap_or("asset");
+        backup_asset_bytes(tname, &bytes);
+    }
     Ok(target.to_string_lossy().into_owned().replace('\\', "/"))
 }
 
@@ -1561,6 +1640,13 @@ fn main() {
                                 ));
                             }
                         }
+                    }
+                    "restoreasset" => {
+                        let st = restore_asset_file(&payload);
+                        let _ = webview.evaluate_script(&format!(
+                            "window.__ipcResolve && window.__ipcResolve({id}, true, {})",
+                            js_string(st)
+                        ));
                     }
                     "deleteasset" => {
                         // 只允许删除 KerNote.File 目录内的文件

@@ -34,7 +34,7 @@ target\release\KerNote.exe
 | 表格 | 单元格编辑、增删行列、单格字号、整表字号 |
 | 混排 | 块内混排文本、Markdown、代码、图片、视频、音频 |
 
-图片和视频只记录文件的绝对路径，文件内容不进文档。`autosave.json` 里不会出现 base64。视频按 HTTP Range 请求读取，进度条可以随便拖。文件通过 `kasset://` 本地协议提供给页面。从剪贴板粘贴的位图（截图等）和剪贴板临时文件没有可长期使用的路径，会先复制到 `KerNote.File` 目录再按路径引用。`KerNote.File` 跟随文档：文档存成了 `.knf` 就放在该 `.knf` 同目录；还没有 `.knf` 时放在 exe 所在目录（比如把 exe 放桌面，就是 `Desktop\KerNote.File`）。
+图片和视频只记录文件的绝对路径，文件内容不进文档。`autosave.json` 里不会出现 base64。视频按 HTTP Range 请求读取，进度条可以随便拖。文件通过 `kasset://` 本地协议提供给页面。从剪贴板粘贴的位图（截图等）和剪贴板临时文件没有可长期使用的路径，会先复制到 `KerNote.File` 目录再按路径引用。程序启动时会把文档引用到的所有资源文件校验一遍：在的备份一份到 `%APPDATA%\KerNotesset-backup`，丢失的自动从备份还原回原路径；不再自动删除任何资源文件。`KerNote.File` 跟随文档：文档存成了 `.knf` 就放在该 `.knf` 同目录；还没有 `.knf` 时放在 exe 所在目录（比如把 exe 放桌面，就是 `Desktop\KerNote.File`）。
 
 ### 流程连接线
 
