@@ -1527,6 +1527,19 @@ fn main() {
                             }
                         }
                     }
+                    "deleteasset" => {
+                        // 只允许删除 KerNote.File 目录内的文件
+                        let p = Path::new(&payload);
+                        let inside = p
+                            .components()
+                            .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("KerNote.File"));
+                        if inside {
+                            let _ = fs::remove_file(p);
+                        }
+                        let _ = webview.evaluate_script(&format!(
+                            "window.__ipcResolve && window.__ipcResolve({id}, true, '')"
+                        ));
+                    }
                     "dlgsaveas" => {
                         let path = save_as_dialog(&payload).unwrap_or_default();
                         let _ = webview.evaluate_script(&format!(

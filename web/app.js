@@ -2523,6 +2523,27 @@
     if (changed) { scheduleSave(); fullRender(); }
   }
 
+  // 清理孤儿资源：不再被任何块引用的 KerNote.File 副本连文件一起删掉
+  async function cleanupOrphanAssets() {
+    const used = new Set();
+    for (const b of state.doc.blocks) {
+      if (b.assetId) used.add(b.assetId);
+      if (b.type === 'rich' && Array.isArray(b.items)) for (const it of b.items) if (it.assetId) used.add(it.assetId);
+    }
+    const assets = state.doc.assets || {};
+    let changed = false;
+    for (const id of Object.keys(assets)) {
+      if (used.has(id)) continue;
+      const a = assets[id];
+      if (a && a.path && /[\\/]KerNote\.File[\\/]/i.test(a.path) && window.ipc) {
+        try { await ipc('deleteasset', a.path); } catch (e) { /* 忽略 */ }
+      }
+      delete assets[id];
+      changed = true;
+    }
+    if (changed) scheduleSave();
+  }
+
   // 来自 Rust 外壳的文件拖放
   window.__onFilesDropped = async function (items, px, py) {
     if (!Array.isArray(items)) return;
@@ -4293,7 +4314,7 @@
     // 离开前保存
     window.addEventListener('beforeunload', saveNow);
     initTooltips();
-    migrateTempAssets();
+    migrateTempAssets().then(() => cleanupOrphanAssets());
   }
 
   init();
