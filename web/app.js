@@ -2019,17 +2019,36 @@
     const p = pos || centerPos(340, 72);
     insertBlock(makeBlock('markdown', Math.round(p.x), Math.round(p.y), 340, 72, { md, mode: 'render' }));
   }
+  // 剪贴板/截图工具放进系统临时目录的文件：复制进 KerNote.File 再引用，避免被清理后丢图
+  function isTempFilePath(p) {
+    return /(^|[\\/])AppData[\\/]Local[\\/]Temp[\\/]/i.test(String(p || '')) || /(^|[\\/])Temp[\\/]qcclip-/i.test(String(p || ''));
+  }
+  function docDir() {
+    return state.docPath ? state.docPath.replace(/[\\/][^\\/]*$/, '') : '';
+  }
+  async function refPathForImport(p) {
+    if (!window.ipc || !isTempFilePath(p)) return p;
+    try {
+      const np = await ipc('importasset', docDir() + '\n' + p);
+      if (np) return np;
+    } catch (e) { /* 复制失败则退回原路径 */ }
+    return p;
+  }
   async function importFilesByPaths(paths, basePos) {
     let off = 0;
     for (const p of paths) {
       const pos = basePos ? { x: basePos.x + off, y: basePos.y + off } : centerPos(340, 220);
-      const name = baseName(p);
+      let name = baseName(p);
       const ext = extOf(p);
       try {
         if (IMG_EXT.includes(ext)) {
-          insertImageAsset(p, name, pos);
+          const ref = await refPathForImport(p);
+          if (ref !== p) name = baseName(ref);
+          insertImageAsset(ref, name, pos);
         } else if (VID_EXT.includes(ext)) {
-          insertVideoAsset(p, name, pos);
+          const ref = await refPathForImport(p);
+          if (ref !== p) name = baseName(ref);
+          insertVideoAsset(ref, name, pos);
         } else if (ext === 'md' || ext === 'markdown') {
           const text = await ipc('readtext', p);
           insertBlock(makeBlock('markdown', Math.round(pos.x), Math.round(pos.y), 380, 260, { md: text, mode: 'render' }));
@@ -2484,8 +2503,24 @@
     syncTime();
   }
 
+  // 把以前指向系统临时目录的资源迁移进 KerNote.File
+  async function migrateTempAssets() {
+    const assets = state.doc.assets || {};
+    let changed = false;
+    for (const id of Object.keys(assets)) {
+      const a = assets[id];
+      if (a && a.path && isTempFilePath(a.path) && window.ipc) {
+        try {
+          const np = await ipc('importasset', docDir() + '\n' + a.path);
+          if (np) { a.path = np; a.name = baseName(np); changed = true; }
+        } catch (e) { /* 临时文件已被清理，保持原样 */ }
+      }
+    }
+    if (changed) { scheduleSave(); fullRender(); }
+  }
+
   // 来自 Rust 外壳的文件拖放
-  window.__onFilesDropped = function (items, px, py) {
+  window.__onFilesDropped = async function (items, px, py) {
     if (!Array.isArray(items)) return;
     const dpr = window.devicePixelRatio || 1;
     const cursor = screenToWorld(px / dpr, py / dpr);
@@ -2494,8 +2529,14 @@
       if (!it) continue;
       const pos = { x: cursor.x + off, y: cursor.y + off };
       if (it.kind === 'error') { showToast((it.name || '文件') + ': ' + (it.error || '无法读取')); continue; }
-      if (it.kind === 'image' && it.path) { insertImageAsset(it.path, it.name, pos); off += 24; continue; }
-      if (it.kind === 'video' && it.path) { insertVideoAsset(it.path, it.name, pos); off += 24; continue; }
+      if (it.kind === 'image' && it.path) {
+        const ref = await refPathForImport(it.path);
+        insertImageAsset(ref, baseName(ref), pos); off += 24; continue;
+      }
+      if (it.kind === 'video' && it.path) {
+        const ref = await refPathForImport(it.path);
+        insertVideoAsset(ref, baseName(ref), pos); off += 24; continue;
+      }
       const ext = extOf(it.path || it.name || '');
       if (it.kind === 'markdown' || it.kind === 'text') {
         if (ext === 'md' || ext === 'markdown') {
@@ -4248,6 +4289,7 @@
     // 离开前保存
     window.addEventListener('beforeunload', saveNow);
     initTooltips();
+    migrateTempAssets();
   }
 
   init();

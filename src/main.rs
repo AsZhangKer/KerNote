@@ -322,6 +322,38 @@ fn save_asset_from_data_url(dir: &str, name: &str, data_url: &str) -> Result<Str
     Ok(target.to_string_lossy().into_owned().replace('\\', "/"))
 }
 
+/// 把外部文件复制进 <dir>/KerNote.File/（用于剪贴板临时文件等），返回新路径
+fn import_asset_to_folder(dir: &str, src: &str) -> Result<String, String> {
+    let srcp = Path::new(src);
+    if !srcp.is_file() {
+        return Err("源文件不存在".into());
+    }
+    let base_dir = if dir.trim().is_empty() {
+        data_dir()
+    } else {
+        PathBuf::from(dir)
+    };
+    let folder = base_dir.join("KerNote.File");
+    fs::create_dir_all(&folder).map_err(|e| format!("无法创建目录: {e}"))?;
+    let raw = srcp.file_name().and_then(|s| s.to_str()).unwrap_or("file").to_string();
+    let clean: String = raw
+        .chars()
+        .map(|c| if "\\/:*?\"<>|\0".contains(c) { '_' } else { c })
+        .collect();
+    let (stem, ext) = match clean.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && !e.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (clean.clone(), String::new()),
+    };
+    let mut target = folder.join(format!("{stem}{ext}"));
+    let mut n = 2u32;
+    while target.exists() {
+        target = folder.join(format!("{stem}_{n}{ext}"));
+        n += 1;
+    }
+    fs::copy(srcp, &target).map_err(|e| format!("复制失败: {e}"))?;
+    Ok(target.to_string_lossy().into_owned().replace('\\', "/"))
+}
+
 fn read_text_capped(path: &Path) -> Result<String, String> {
     let meta = fs::metadata(path).map_err(|e| format!("无法读取文件: {e}"))?;
     if meta.len() > 4 * 1024 * 1024 {
@@ -1460,6 +1492,25 @@ fn main() {
                         let name = it.next().unwrap_or("");
                         let url = it.next().unwrap_or("");
                         match save_asset_from_data_url(dir, name, url) {
+                            Ok(p) => {
+                                let _ = webview.evaluate_script(&format!(
+                                    "window.__ipcResolve && window.__ipcResolve({id}, true, {})",
+                                    js_string(&p)
+                                ));
+                            }
+                            Err(e) => {
+                                let _ = webview.evaluate_script(&format!(
+                                    "window.__ipcResolve && window.__ipcResolve({id}, false, {})",
+                                    js_string(&e)
+                                ));
+                            }
+                        }
+                    }
+                    "importasset" => {
+                        let mut it = payload.splitn(2, '\n');
+                        let dir = it.next().unwrap_or("");
+                        let src = it.next().unwrap_or("");
+                        match import_asset_to_folder(dir, src) {
                             Ok(p) => {
                                 let _ = webview.evaluate_script(&format!(
                                     "window.__ipcResolve && window.__ipcResolve({id}, true, {})",
