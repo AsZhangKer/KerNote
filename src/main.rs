@@ -701,6 +701,70 @@ struct NotifyIconDataW {
 }
 
 const TRAY_MSG: u32 = 0x8000 + 1; // WM_APP + 1
+static ACTIVATE_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// 把主窗口拉到前台（必要时借前台线程输入队列权限）
+fn force_foreground(hwnd: isize) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        fn AttachThreadInput(attach: u32, attach_to: u32, on: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn BringWindowToTop(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        fn SwitchToThisWindow(hwnd: isize, alt_tab: i32);
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    unsafe {
+        let fg = GetForegroundWindow();
+        let fg_tid = if fg != 0 {
+            GetWindowThreadProcessId(fg, std::ptr::null_mut())
+        } else {
+            0
+        };
+        let cur = GetCurrentThreadId();
+        let attached = fg_tid != 0 && fg_tid != cur && AttachThreadInput(cur, fg_tid, 1) != 0;
+        ShowWindow(hwnd, 9); // SW_RESTORE
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        if attached {
+            AttachThreadInput(cur, fg_tid, 0);
+        }
+        // 兜底：系统拒绝 SetForegroundWindow 时用 SwitchToThisWindow 强制切换
+        SwitchToThisWindow(hwnd, 1);
+    }
+}
+
+/// 已有实例在跑时通知它显示窗口；成功通知返回 true
+fn notify_existing_instance() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn RegisterWindowMessageW(name: *const u16) -> u32;
+        fn FindWindowW(class: *const u16, title: *const u16) -> isize;
+        fn PostMessageW(hwnd: isize, msg: u32, wp: usize, lp: isize) -> i32;
+        fn AllowSetForegroundWindow(pid: i32) -> i32;
+    }
+    // 允许已有实例把窗口切到前台（否则 Windows 会拦下它的 SetForegroundWindow）
+    unsafe { AllowSetForegroundWindow(-1) }; // ASFW_ANY
+    let act: Vec<u16> = "KerNoteActivate\0".encode_utf16().collect();
+    let class: Vec<u16> = "KerNoteTrayWnd\0".encode_utf16().collect();
+    unsafe {
+        let msg = RegisterWindowMessageW(act.as_ptr());
+        for _ in 0..40 {
+            let hwnd = FindWindowW(class.as_ptr(), std::ptr::null());
+            if hwnd != 0 {
+                PostMessageW(hwnd, msg.max(1), 0, 0);
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    false
+}
 
 fn tray_log(_line: &str) {}
 
@@ -730,6 +794,11 @@ unsafe extern "system" fn tray_wndproc(hwnd: isize, msg: u32, wparam: usize, lpa
     }
     if msg == 0x0083 {
         tray_log("wndproc start");
+    }
+    // 第二次启动的程序发来激活请求：把主窗口拉到前台
+    if msg != 0 && msg == ACTIVATE_MSG.load(std::sync::atomic::Ordering::Relaxed) {
+        tray_send(UserEvent::TrayShow);
+        return 0;
     }
     // 任务栏重启（explorer 崩溃/重启）后会广播 TaskbarCreated，需要重新添加图标
     if msg != 0 && msg == TASKBAR_CREATED_MSG.load(std::sync::atomic::Ordering::Relaxed) {
@@ -902,6 +971,8 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
                 }
                 let name: Vec<u16> = "TaskbarCreated\0".encode_utf16().collect();
                 TASKBAR_CREATED_MSG.store(unsafe { RegisterWindowMessageW(name.as_ptr()) }, std::sync::atomic::Ordering::Relaxed);
+                let act: Vec<u16> = "KerNoteActivate\0".encode_utf16().collect();
+                ACTIVATE_MSG.store(unsafe { RegisterWindowMessageW(act.as_ptr()) }, std::sync::atomic::Ordering::Relaxed);
             }
             *TRAY_NID.lock().unwrap() = Some(nid);
             // 任务栏可能还没就绪（刚开机 / explorer 刚重启），重试直到添加成功
@@ -1109,6 +1180,24 @@ fn build_html() -> String {
 }
 
 fn main() {
+    // 单实例：命名互斥锁。已有实例在跑 → 通知它把窗口拉到前台，然后本进程直接退出
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreateMutexW(attrs: *const std::ffi::c_void, initial_owner: i32, name: *const u16) -> isize;
+        }
+        let name: Vec<u16> = "Local\\KerNote_SingleInstance\0".encode_utf16().collect();
+        let already = unsafe {
+            let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            let _ = h; // 句柄不关闭，随进程存活
+            err == 183 // ERROR_ALREADY_EXISTS
+        };
+        if already {
+            notify_existing_instance();
+            return;
+        }
+    }
     let initial = fs::read_to_string(autosave_path()).unwrap_or_default();
 
     let event_loop = tao::event_loop::EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -1173,9 +1262,10 @@ fn main() {
                 );
             }
             Event::UserEvent(UserEvent::TrayShow) => {
+                use tao::platform::windows::WindowExtWindows;
                 let _ = window.set_minimized(false);
                 window.set_visible(true);
-                window.set_focus();
+                force_foreground(window.hwnd());
             }
             Event::UserEvent(UserEvent::TrayExit) => {
                 let _ = webview
