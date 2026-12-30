@@ -103,6 +103,7 @@
       closePrompt: true,
       listSort: 'layerAsc',
       listGroup: 'none',
+      showFilter: 'all',
       shortcuts: defaultShortcuts(),
       rightbarOpen: false,
       theme: { mode: 'auto', accent: '', typeColors: {} },
@@ -118,6 +119,7 @@
       blocks: [],
       assets: {},
       connectors: [],
+      tags: [],
     },
     view: { x: 0, y: 0, scale: 1 },
     docPath: '',
@@ -197,7 +199,7 @@
 
   // ============ 历史记录 ============
   function snapshot() {
-    return JSON.stringify({ title: state.doc.title, blocks: state.doc.blocks, settings: state.doc.settings, connectors: state.doc.connectors || [] });
+    return JSON.stringify({ title: state.doc.title, blocks: state.doc.blocks, settings: state.doc.settings, connectors: state.doc.connectors || [], tags: state.doc.tags || [] });
   }
   function pushUndo(snap) {
     state.undo.push(snap);
@@ -211,6 +213,7 @@
     state.doc.blocks = data.blocks;
     state.doc.settings = data.settings;
     state.doc.connectors = data.connectors || [];
+    state.doc.tags = Array.isArray(data.tags) ? data.tags : [];
     state.selection = new Set();
     state.selectedConnector = null;
     state.editing = null;
@@ -267,7 +270,9 @@
       if (typeof saved.snapGrid === 'boolean') d.snapGrid = saved.snapGrid;
       if (typeof saved.closePrompt === 'boolean') d.closePrompt = saved.closePrompt;
       if (['layerAsc', 'layerDesc', 'alphaAsc', 'alphaDesc'].includes(saved.listSort)) d.listSort = saved.listSort;
-      if (['none', 'type', 'customTitle'].includes(saved.listGroup)) d.listGroup = saved.listGroup;
+      if (['none', 'type', 'customTitle', 'tag'].includes(saved.listGroup)) d.listGroup = saved.listGroup;
+      if (saved.showFilter === 'all') d.showFilter = 'all';
+      else if (Array.isArray(saved.showFilter)) d.showFilter = saved.showFilter.filter((t) => typeof t === 'string');
       if (typeof saved.rightbarOpen === 'boolean') d.rightbarOpen = saved.rightbarOpen;
       if (saved.theme && typeof saved.theme === 'object') {
         if (['auto', 'light', 'dark'].includes(saved.theme.mode)) d.theme.mode = saved.theme.mode;
@@ -594,6 +599,7 @@
     el.style.width = b.w + 'px';
     el.style.height = b.h + 'px';
     el.style.zIndex = String(b.z || 1);
+    el.style.display = blockTypeVisible(b.type) ? '' : 'none';
     syncNameLabel(b);
     if (connLayer.parentNode) renderConnectors();
   }
@@ -614,6 +620,51 @@
     lab.textContent = b.name;
     lab.style.left = b.x + 'px';
     lab.style.top = (b.y - 22) + 'px';
+    lab.style.display = blockTypeVisible(b.type) ? '' : 'none';
+  }
+
+  // ============ 显示过滤（空白处右键 → 显示） ============
+  const SHOW_TYPES = [['text', '文本块'], ['markdown', 'Markdown块'], ['code', '代码块'], ['video', '视频'], ['image', '图片'], ['table', '表格']];
+  function blockTypeVisible(type) {
+    const f = state.doc.settings && state.doc.settings.showFilter;
+    if (!Array.isArray(f)) return true;
+    return f.includes(type);
+  }
+  function refVisible(ref) {
+    const gs = state.doc.blocks.filter((b) => b.groupId === ref);
+    if (gs.length) return gs.some((b) => blockTypeVisible(b.type));
+    const b = blockById(ref);
+    return b ? blockTypeVisible(b.type) : false;
+  }
+  function applyVisibilityFilter() {
+    for (const [id, el] of blockEls) {
+      const b = blockById(id);
+      el.style.display = b && !blockTypeVisible(b.type) ? 'none' : '';
+    }
+    for (const [id, lab] of nameEls) {
+      const b = blockById(id);
+      lab.style.display = b && !blockTypeVisible(b.type) ? 'none' : '';
+    }
+    renderConnectors();
+  }
+  function currentShowFilter() {
+    const f = state.doc.settings.showFilter;
+    return Array.isArray(f) ? f.slice() : 'all';
+  }
+  function setShowFilter(v) {
+    state.doc.settings.showFilter = v;
+    scheduleSave();
+    applyVisibilityFilter();
+  }
+  function toggleShowType(t) {
+    const cur = currentShowFilter();
+    if (cur === 'all') { setShowFilter([t]); return; }
+    let arr = cur.slice();
+    if (arr.includes(t)) arr = arr.filter((x) => x !== t);
+    else arr.push(t);
+    if (!arr.length) { setShowFilter('all'); return; }
+    if (SHOW_TYPES.every(([k]) => arr.includes(k))) { setShowFilter('all'); return; }
+    setShowFilter(arr);
   }
 
   function createBlockEl(b) {
@@ -1008,6 +1059,7 @@
     ['none', '不分组'],
     ['type', '类型'],
     ['customTitle', '自定义标题'],
+    ['tag', '标签'],
   ];
   function renderBlockList() {
     const host = $('#block-items');
@@ -1043,16 +1095,26 @@
         const order = ['text', 'markdown', 'code', 'image', 'video', 'table', 'rich'];
         for (const t of order) {
           const list = arr.filter((b) => b.type === t);
-          if (list.length) groups.push([TYPE_LABEL[t], list]);
+          if (list.length) groups.push([TYPE_LABEL[t], list, '']);
         }
+      } else if (group === 'tag') {
+        const tags = Array.isArray(state.doc.tags) ? state.doc.tags : [];
+        for (const t of tags) {
+          const list = arr.filter((b) => Array.isArray(b.tags) && b.tags.includes(t.name));
+          if (list.length) groups.push([t.name, list, t.color || '']);
+        }
+        const untagged = arr.filter((b) => !Array.isArray(b.tags) || !b.tags.some((n) => tags.some((t) => t.name === n)));
+        if (untagged.length) groups.push(['无标签', untagged, '']);
       } else {
         const named = arr.filter((b) => b.name && String(b.name).trim());
         const unnamed = arr.filter((b) => !(b.name && String(b.name).trim()));
-        if (named.length) groups.push(['有自定义标题', named]);
-        if (unnamed.length) groups.push(['无自定义标题', unnamed]);
+        if (named.length) groups.push(['有自定义标题', named, '']);
+        if (unnamed.length) groups.push(['无自定义标题', unnamed, '']);
       }
-      for (const [title, list] of groups) {
-        html += '<div class="blist-group"><span>' + escHtml(title) + '</span><span class="bg-count">' + list.length + '</span></div>';
+      for (const [title, list, color] of groups) {
+        html += '<div class="blist-group"><span class="bg-title">' +
+          (color ? '<span class="tag-dot" style="background:' + escHtml(color) + '"></span>' : '') +
+          escHtml(title) + '</span><span class="bg-count">' + list.length + '</span></div>';
         html += list.map(itemHtml).join('');
       }
     }
@@ -1068,7 +1130,9 @@
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        openListMenu(e.clientX, e.clientY);
+        const b = blockById(el.dataset.id);
+        if (b) openItemMenu(b, e.clientX, e.clientY);
+        else openListMenu(e.clientX, e.clientY);
       });
     });
   }
@@ -2869,7 +2933,7 @@
         e = { path, hit };
         connEls.set(conn.id, e);
       }
-      if (!geo) {
+      if (!geo || !refVisible(conn.a.ref) || !refVisible(conn.b.ref)) {
         e.path.style.display = 'none';
         e.hit.style.display = 'none';
         continue;
@@ -2898,6 +2962,7 @@
     connHandles.innerHTML = '';
     const list = Array.isArray(state.doc.connectors) ? state.doc.connectors : [];
     for (const conn of list) {
+      if (!refVisible(conn.a.ref) || !refVisible(conn.b.ref)) continue;
       const active = conn.id === state.selectedConnector;
       for (const key of ['a', 'b']) {
         const end = conn[key];
@@ -2990,6 +3055,16 @@
       b.classList.toggle('active', !state.connectMode && tool === b.dataset.add);
     });
   }
+  // Ctrl+Y：用一条连接线连接当前恰好选中的两个块
+  function connectSelectedPair() {
+    const sel = selectedBlocks();
+    if (sel.length !== 2) { showToast('操作无效：请恰好选中两个块'); return; }
+    const ra = sel[0].groupId || sel[0].id;
+    const rb = sel[1].groupId || sel[1].id;
+    if (ra === rb) { showToast('操作无效：两个块属于同一组合'); return; }
+    createConnector(ra, rb);
+  }
+
   function connectClick(b) {
     const ref = b.groupId || b.id;
     if (!state.connectFrom) {
@@ -3257,6 +3332,7 @@
       items.push({ icon: 'copy', label: '复制', kbd: 'Ctrl+C', fn: copySelection });
       if (state.clipboard && state.clipboard.blocks) items.push({ icon: '', label: '粘贴', kbd: 'Ctrl+V', fn: pasteClipboard });
       items.push({ icon: 'copy', label: '复制副本', kbd: 'Ctrl+D', fn: duplicateSelection });
+      items.push({ icon: '', label: '标签', fn: openTagDialog });
       const mp = single ? mediaPathOf(single) : '';
       if (mp) {
         items.push({ sep: true });
@@ -3298,6 +3374,18 @@
         });
         items.push({ sep: true });
       }
+      const curF = currentShowFilter();
+      const allF = curF === 'all';
+      items.push({
+        label: '显示',
+        children: [{ label: '全部' + (allF ? '  ✓' : ''), fn: () => setShowFilter('all') }].concat(
+          SHOW_TYPES.map(([t, lab]) => ({
+            label: lab + (!allF && curF.includes(t) ? '  ✓' : ''),
+            fn: () => toggleShowType(t),
+          }))
+        ),
+      });
+      items.push({ sep: true });
       items.push({ icon: 'cursor', label: '全选', kbd: 'Ctrl+A', fn: () => { setSelection(state.doc.blocks.map((b) => b.id)); updateProps(); } });
       items.push({ icon: 'fit', label: '缩放到全部内容', kbd: 'Shift+1', fn: fitAll });
     }
@@ -3845,7 +3933,19 @@
   }
 
   // ============ .knf 保存 / 加载 ============
+  // 标签数据规整：过滤非法/名为“无标签”的标签，统一颜色
+  function normalizeTags() {
+    if (!Array.isArray(state.doc.tags)) state.doc.tags = [];
+    state.doc.tags = state.doc.tags
+      .filter((t) => t && typeof t.name === 'string' && t.name.trim() && t.name.trim() !== '无标签')
+      .map((t) => ({ name: t.name.trim(), color: typeof t.color === 'string' && t.color ? t.color : '#3A5F8A' }));
+    for (const b of state.doc.blocks) {
+      if (Array.isArray(b.tags)) b.tags = b.tags.filter((n) => typeof n === 'string' && n && n !== '无标签');
+      else delete b.tags;
+    }
+  }
   function normalizeDoc() {
+    normalizeTags();
     const ids = new Set();
     for (const b of state.doc.blocks) {
       if (!b.id || ids.has(b.id)) b.id = newId('b');
@@ -3906,6 +4006,7 @@
       state.doc.blocks = data.blocks;
       state.doc.assets = data.assets && typeof data.assets === 'object' ? data.assets : {};
       state.doc.connectors = Array.isArray(data.connectors) ? data.connectors : [];
+      state.doc.tags = Array.isArray(data.tags) ? data.tags : [];
       state.doc.settings = mergeSettings(data.settings);
       if (data.view && isFinite(data.view.x) && isFinite(data.view.y)) {
         state.view = { x: +data.view.x || 0, y: +data.view.y || 0, scale: clamp(+data.view.scale || 1, 0.1, 4) };
@@ -4041,8 +4142,9 @@
     }
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    // 固定别名：Ctrl+Y 重做、Backspace 删除
-    if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+    // 固定别名：Ctrl+N 新建纯文本块、Ctrl+Y 连接选中的两个块
+    if (mod && k === 'n') { e.preventDefault(); addBlockAtCenter('text'); return; }
+    if (mod && k === 'y') { e.preventDefault(); connectSelectedPair(); return; }
     if (e.key === 'Backspace') { e.preventDefault(); deleteSelection(); return; }
     if (e.key.startsWith('Arrow')) {
       if (!state.selection.size) return;
@@ -4069,6 +4171,177 @@
       state.spaceHeld = false;
       viewport.classList.remove('space-pan');
     }
+  }
+
+  // ============ 右侧列表项右键菜单 / 类型转换 ============
+  function renameBlockFromList(b) {
+    if (state.editing) exitEditing();
+    setSelection([b.id]);
+    updateProps();
+    requestAnimationFrame(() => {
+      const inp = document.getElementById('blk-name');
+      if (inp) { inp.focus(); inp.select(); }
+    });
+  }
+  function replaceBlockType(b, type, extra) {
+    if (state.editing === b.id) state.editing = null;
+    const keep = { id: b.id, type: type, x: b.x, y: b.y, w: b.w, h: b.h, z: b.z };
+    if (b.name) keep.name = b.name;
+    if (b.groupId) keep.groupId = b.groupId;
+    if (Array.isArray(b.tags) && b.tags.length) keep.tags = b.tags.slice();
+    Object.assign(keep, extra || {});
+    Object.keys(b).forEach((k) => delete b[k]);
+    Object.assign(b, keep);
+    renderBlock(b);
+    syncBox(b);
+    renderBlockList();
+    scheduleSave();
+  }
+  function convertBlockType(b, type) {
+    if (!['text', 'markdown', 'code'].includes(b.type) || !['text', 'markdown', 'code'].includes(type)) return;
+    if (b.type === type) { showToast('已经是' + TYPE_LABEL[type] + '块'); return; }
+    const snap = snapshot();
+    const plain = b.type === 'text' ? (b.text || '') : b.type === 'markdown' ? (b.md || '') : (b.code || '');
+    const extra = {};
+    if (type === 'text') extra.text = plain;
+    else if (type === 'markdown') { extra.md = plain; extra.mode = 'render'; }
+    else { extra.code = plain; extra.lang = 'text'; }
+    replaceBlockType(b, type, extra);
+    pushUndo(snap);
+    updateProps();
+    showToast('已转为' + TYPE_LABEL[type] + '块');
+  }
+  function tableToMarkdownBlock(b) {
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    if (!rows.length) { showToast('表格为空'); return; }
+    const snap = snapshot();
+    const cols = Math.max(1, ...rows.map((r) => r.length));
+    const esc = (c) => String(c == null ? '' : c).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+    const pad = (r) => { const a = (r || []).slice(); while (a.length < cols) a.push(''); return a; };
+    const sep = '| ' + Array.from({ length: cols }, () => '---').join(' | ') + ' |';
+    let md = '';
+    if (b.header) {
+      md += '| ' + pad(rows[0]).map(esc).join(' | ') + ' |\n' + sep + '\n';
+      for (let i = 1; i < rows.length; i++) md += '| ' + pad(rows[i]).map(esc).join(' | ') + ' |\n';
+    } else {
+      md += '| ' + Array.from({ length: cols }, (_, i) => '列 ' + (i + 1)).join(' | ') + ' |\n' + sep + '\n';
+      for (const r of rows) md += '| ' + pad(r).map(esc).join(' | ') + ' |\n';
+    }
+    replaceBlockType(b, 'markdown', { md: md, mode: 'render' });
+    pushUndo(snap);
+    updateProps();
+    showToast('已转为 Markdown 表格块');
+  }
+  function openItemMenu(b, x, y) {
+    const items = [];
+    items.push({ icon: '', label: '重命名', fn: () => renameBlockFromList(b) });
+    items.push({ icon: 'trash', label: '删除', fn: () => { setSelection([b.id]); deleteSelection(); } });
+    items.push({ icon: 'copy', label: '创建副本', fn: () => { setSelection([b.id]); duplicateSelection(); } });
+    if (['text', 'markdown', 'code'].includes(b.type)) {
+      items.push({
+        label: '修改类型',
+        children: [
+          { label: '转为纯文本块' + (b.type === 'text' ? '  ✓' : ''), fn: () => convertBlockType(b, 'text') },
+          { label: '转为代码块' + (b.type === 'code' ? '  ✓' : ''), fn: () => convertBlockType(b, 'code') },
+          { label: '转为Markdown块' + (b.type === 'markdown' ? '  ✓' : ''), fn: () => convertBlockType(b, 'markdown') },
+        ],
+      });
+    }
+    if (b.type === 'image' || b.type === 'video') {
+      const mp = mediaPathOf(b);
+      if (mp) items.push({ icon: 'folder', label: '打开所在目录', fn: () => { if (window.ipc) ipc('reveal', mp).catch(() => {}); } });
+    }
+    if (b.type === 'table') items.push({ icon: '', label: '转为Markdown表格', fn: () => tableToMarkdownBlock(b) });
+    renderCtxMenu(x, y, items);
+  }
+
+  // ============ 标签 ============
+  function openTagDialog() {
+    const sel = selectedBlocks();
+    if (!sel.length) { showToast('请先选中要设置标签的块'); return; }
+    const render = () => {
+      if (!Array.isArray(state.doc.tags)) state.doc.tags = [];
+      const tags = state.doc.tags;
+      let html = '<div class="dialog dialog-sm tag-dialog" role="dialog" aria-label="标签"><h2>标签</h2>' +
+        '<p class="dialog-sub">给选中的 ' + sel.length + ' 个块设置标签。标签名不能是“无标签”。</p><div class="tag-list">';
+      if (!tags.length) html += '<div class="tag-empty">还没有标签，在下面新建一个</div>';
+      for (const t of tags) {
+        const allOn = sel.every((b) => Array.isArray(b.tags) && b.tags.includes(t.name));
+        const someOn = sel.some((b) => Array.isArray(b.tags) && b.tags.includes(t.name));
+        html += '<label class="tag-row"><input type="checkbox" data-tag-check="' + escHtml(t.name) + '"' + (allOn ? ' checked' : '') + '>' +
+          '<input type="color" data-tag-color="' + escHtml(t.name) + '" value="' + escHtml(t.color || '#3A5F8A') + '">' +
+          '<span class="tag-name">' + escHtml(t.name) + (someOn && !allOn ? ' <em>(部分)</em>' : '') + '</span>' +
+          '<button class="icon-btn sm" data-tag-del="' + escHtml(t.name) + '" title="删除标签">' + window.ICONS.svg('trash', 14) + '</button></label>';
+      }
+      html += '</div><div class="tag-new-row"><input type="color" id="tag-new-color" value="#3A5F8A" title="新标签颜色">' +
+        '<input id="tag-new-name" placeholder="新标签名称" maxlength="24">' +
+        '<button class="btn tonal" id="tag-add">添加</button></div>' +
+        '<div class="dialog-actions"><button class="btn" id="tag-done">完成</button></div></div>';
+      openOverlay(html);
+      $$('[data-tag-check]', overlay).forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const name = cb.dataset.tagCheck;
+          const snap = snapshot();
+          for (const b of sel) {
+            const arr = Array.isArray(b.tags) ? b.tags.slice() : [];
+            const i = arr.indexOf(name);
+            if (cb.checked && i === -1) arr.push(name);
+            if (!cb.checked && i !== -1) arr.splice(i, 1);
+            if (arr.length) b.tags = arr; else delete b.tags;
+          }
+          pushUndo(snap);
+          scheduleSave();
+          renderBlockList();
+          render();
+        });
+      });
+      $$('[data-tag-color]', overlay).forEach((inp) => {
+        inp.addEventListener('input', () => {
+          const t = state.doc.tags.find((x) => x.name === inp.dataset.tagColor);
+          if (!t) return;
+          t.color = inp.value;
+          scheduleSave();
+          renderBlockList();
+        });
+      });
+      $$('[data-tag-del]', overlay).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const name = btn.dataset.tagDel;
+          const snap = snapshot();
+          state.doc.tags = state.doc.tags.filter((t) => t.name !== name);
+          for (const b of state.doc.blocks) {
+            if (Array.isArray(b.tags)) {
+              b.tags = b.tags.filter((n) => n !== name);
+              if (!b.tags.length) delete b.tags;
+            }
+          }
+          pushUndo(snap);
+          scheduleSave();
+          renderBlockList();
+          render();
+        });
+      });
+      $('#tag-add').addEventListener('click', () => {
+        const inp = $('#tag-new-name');
+        const name = inp.value.trim();
+        if (!name) { showToast('请输入标签名称'); return; }
+        if (name === '无标签') { showToast('标签名不能是“无标签”'); return; }
+        if (state.doc.tags.some((t) => t.name === name)) { showToast('标签已存在'); return; }
+        const snap = snapshot();
+        state.doc.tags.push({ name: name, color: $('#tag-new-color').value || '#3A5F8A' });
+        for (const b of sel) {
+          const arr = Array.isArray(b.tags) ? b.tags.slice() : [];
+          if (!arr.includes(name)) arr.push(name);
+          b.tags = arr;
+        }
+        pushUndo(snap);
+        scheduleSave();
+        renderBlockList();
+        render();
+      });
+      $('#tag-done').addEventListener('click', closeOverlay);
+    };
+    render();
   }
 
   // ============ 全局搜索 ============
@@ -4277,6 +4550,8 @@
         if (!c.width) c.width = 2;
       }
     }
+
+    normalizeTags();
 
     syncTitleUI();
     if (!hasSaved) {

@@ -1572,3 +1572,17 @@ input[type="color"]::-webkit-color-swatch {
   display: inline-flex;
   align-items: center;
 }
+
+/* ================= 标签 ================= */
+.tag-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; max-height: 260px; overflow: auto; }
+.tag-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
+.tag-row:hover { background: color-mix(in srgb, var(--on-surface) 6%, transparent); }
+.tag-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); flex: none; }
+.tag-row .tag-name { flex: 1; min-width: 0; font: 400 14px/1.4 var(--font-ui); color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-row .tag-name em { font-style: normal; font-size: 11px; color: var(--on-surface-variant); }
+.tag-empty { padding: 8px 4px; color: var(--on-surface-variant); font-size: 13px; }
+.tag-new-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+#tag-new-name { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--outline); background: transparent; color: var(--on-surface); font: 400 14px/1 var(--font-ui); outline: none; }
+#tag-new-name:focus { border: 2px solid var(--primary); padding: 0 11px; }
+.tag-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.blist-group .bg-title { display: inline-flex; align-items: center; }
