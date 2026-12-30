@@ -2509,12 +2509,16 @@
     let changed = false;
     for (const id of Object.keys(assets)) {
       const a = assets[id];
-      if (a && a.path && isTempFilePath(a.path) && window.ipc) {
-        try {
-          const np = await ipc('importasset', docDir() + '\n' + a.path);
-          if (np) { a.path = np; a.name = baseName(np); changed = true; }
-        } catch (e) { /* 临时文件已被清理，保持原样 */ }
-      }
+      if (!a || !a.path || !window.ipc) continue;
+      // 需要迁移的：临时目录里的文件；以及早期落在 %APPDATA%\KerNote\KerNote.File 里的副本（统一挪到 exe/.knf 同目录）
+      const needs = isTempFilePath(a.path) || /[\\/]AppData[\\/]Roaming[\\/]KerNote[\\/]KerNote\.File[\\/]/i.test(a.path);
+      if (!needs) continue;
+      try {
+        const np = await ipc('importasset', docDir() + '\n' + a.path);
+        if (np && np !== a.path) {
+          if (np.replace(/\\/g, '/') !== a.path.replace(/\\/g, '/')) { a.path = np; a.name = baseName(np); changed = true; }
+        }
+      } catch (e) { /* 源文件已被清理，保持原样 */ }
     }
     if (changed) { scheduleSave(); fullRender(); }
   }

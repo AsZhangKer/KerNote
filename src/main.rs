@@ -274,7 +274,17 @@ fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// 把 data URL 写成文件：<dir>/KerNote.File/<name>。dir 为空时落在自动保存目录
+/// KerNote.File 的基准目录：给了 dir（.knf 所在目录）就用它，否则用 exe 所在目录
+fn asset_base_dir(dir: &str) -> PathBuf {
+    if !dir.trim().is_empty() {
+        return PathBuf::from(dir);
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|x| x.to_path_buf()))
+        .unwrap_or_else(data_dir)
+}
+
 fn save_asset_from_data_url(dir: &str, name: &str, data_url: &str) -> Result<String, String> {
     let (meta, b64) = data_url.split_once(',').ok_or("数据格式错误")?;
     let ext = if meta.contains("image/png") {
@@ -295,11 +305,7 @@ fn save_asset_from_data_url(dir: &str, name: &str, data_url: &str) -> Result<Str
         "bin"
     };
     let bytes = base64_decode(b64.trim())?;
-    let base_dir = if dir.trim().is_empty() {
-        data_dir()
-    } else {
-        PathBuf::from(dir)
-    };
+    let base_dir = asset_base_dir(dir);
     let folder = base_dir.join("KerNote.File");
     fs::create_dir_all(&folder).map_err(|e| format!("无法创建目录: {e}"))?;
     let clean: String = name
@@ -328,11 +334,7 @@ fn import_asset_to_folder(dir: &str, src: &str) -> Result<String, String> {
     if !srcp.is_file() {
         return Err("源文件不存在".into());
     }
-    let base_dir = if dir.trim().is_empty() {
-        data_dir()
-    } else {
-        PathBuf::from(dir)
-    };
+    let base_dir = asset_base_dir(dir);
     let folder = base_dir.join("KerNote.File");
     fs::create_dir_all(&folder).map_err(|e| format!("无法创建目录: {e}"))?;
     let raw = srcp.file_name().and_then(|s| s.to_str()).unwrap_or("file").to_string();
