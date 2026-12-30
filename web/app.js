@@ -3760,6 +3760,10 @@
     html += '</div><div class="font-group">';
     html += row('s-close-prompt', s.closePrompt !== false, '关闭时提示保存未保存的修改', '关闭后从托盘退出时直接保存并退出');
     html += row('s-autostart', s.autoStart, '开机自启', '开机后自动最小化到托盘，不显示主窗口');
+    html += '</div><div class="font-group">';
+    html += '<div class="setting-text" style="padding:4px 6px 10px"><span class="setting-title">图片资源</span>' +
+      '<span class="setting-note">把所有没放在 KerNote.File 目录下的图片复制一份进去，并同步改写文档里的路径。</span></div>';
+    html += '<div style="padding:0 6px 6px"><button class="btn tonal" id="s-import-all">一键转存所有图片</button></div>';
     html += '</div></aside>';
     openOverlay(html, true);
     mountIcons();
@@ -3785,6 +3789,48 @@
       });
     });
     $('#sheet-close').addEventListener('click', closeOverlay);
+    const importBtn = $('#s-import-all');
+    if (importBtn) {
+      importBtn.addEventListener('click', async () => {
+        if (!window.ipc) { showToast('仅桌面端支持转存'); return; }
+        const inFileDir = (pth) => String(pth || '').split(String.fromCharCode(92)).join('/').toLowerCase().includes('/kernote.file/');
+        const assets = state.doc.assets || {};
+        const targets = [];
+        for (const id of Object.keys(assets)) {
+          const a = assets[id];
+          if (!a || !a.path) continue;
+          if (inFileDir(a.path)) continue;
+          targets.push(a);
+        }
+        if (!targets.length) { showToast('没有需要转存的图片'); return; }
+        importBtn.disabled = true;
+        const oldLabel = importBtn.textContent;
+        importBtn.textContent = '转存中…';
+        let moved = 0;
+        let failed = 0;
+        for (const a of targets) {
+          try {
+            const np = await ipc('importasset', docDir() + '\n' + a.path);
+            if (np && inFileDir(np)) {
+              a.path = np;
+              a.name = baseName(np);
+              moved++;
+            } else {
+              failed++;
+            }
+          } catch (e) { failed++; }
+        }
+        importBtn.disabled = false;
+        importBtn.textContent = oldLabel;
+        if (moved > 0) {
+          assetVer = Date.now();
+          scheduleSave();
+          fullRender();
+          updateProps();
+        }
+        showToast(moved ? ('已转存 ' + moved + ' 张图片到 KerNote.File' + (failed ? '，' + failed + ' 张失败（原文件可能已不存在）' : '')) : '转存失败：原文件可能已不存在');
+      });
+    }
   }
 
   function extractAccentFromImage(dataUrl) {
