@@ -2321,8 +2321,11 @@
       const url = await readFileAsDataUrl(file);
       if (window.ipc) {
         const dir = state.docPath ? state.docPath.replace(/[\\/][^\\/]*$/, '') : '';
+        // 剪贴板位图默认都叫 image.png，改成带时间戳的唯一名字，避免和旧图同名混淆
         let name = file && file.name ? String(file.name) : '';
-        if (!name || !/\.[A-Za-z0-9]+$/.test(name)) name = 'clipboard-' + Date.now() + '.png';
+        if (!name || !/\.[A-Za-z0-9]+$/.test(name) || /^image(\s*\(\d+\))?\.[A-Za-z0-9]+$/i.test(name)) {
+          name = 'clip-' + Date.now() + '.png';
+        }
         const path = await ipc('saveasset', dir + '\n' + name + '\n' + url);
         if (path) {
           insertImageAsset(path, baseName(path));
@@ -2553,8 +2556,9 @@
 
   // ============ 资源 ============
   // 图片/视频以绝对路径引用（http://kasset.localhost/<编码路径>），不把文件内容存进文档
+  let assetVer = 0;
   function assetUrl(path) {
-    return 'http://kasset.localhost/' + encodeURIComponent(path);
+    return 'http://kasset.localhost/' + encodeURIComponent(path) + (assetVer ? '?v=' + assetVer : '');
   }
   function assetSrc(asset) {
     if (!asset) return '';
@@ -2737,6 +2741,7 @@
       } catch (e) { /* 忽略单个失败 */ }
     }
     if (restored > 0) {
+      assetVer = Date.now();
       fullRender();
       updateProps();
       showToast('已从备份恢复 ' + restored + ' 个丢失的资源文件');

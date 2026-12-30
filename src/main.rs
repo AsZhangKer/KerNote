@@ -275,6 +275,7 @@ fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
 }
 
 // ============ 资源备份（防 KerNote.File / 原文件丢失） ============
+// 备份按「原文件完整路径的哈希」命名：每个路径对应唯一一份备份，绝不串图。
 fn backup_dir() -> PathBuf {
     data_dir().join("asset-backup")
 }
@@ -288,59 +289,40 @@ fn fnv_hash(bytes: &[u8]) -> u64 {
     h
 }
 
-/// 把资源文件内容备份一份到 %APPDATA%\KerNote\asset-backup\<hash>_<name>
-fn backup_asset_bytes(name: &str, bytes: &[u8]) {
-    let clean: String = name
-        .chars()
-        .map(|c| if "\\/:*?\"<>|\0".contains(c) { '_' } else { c })
-        .collect();
+fn backup_file_for(path: &Path) -> PathBuf {
+    let norm = path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/").to_ascii_lowercase();
+    backup_dir().join(format!("{:016x}.bak", fnv_hash(norm.as_bytes())))
+}
+
+/// 有变化才写：内容（长度+哈希）与现有备份一致就不动
+fn backup_asset_bytes_for(path: &Path, bytes: &[u8]) {
     let dir = backup_dir();
     let _ = fs::create_dir_all(&dir);
-    let target = dir.join(format!("{:016x}_{}", fnv_hash(bytes), clean));
-    if !target.exists() {
-        let _ = fs::write(&target, bytes);
+    let target = backup_file_for(path);
+    if let Ok(ex) = fs::read(&target) {
+        if ex.len() == bytes.len() && fnv_hash(&ex) == fnv_hash(bytes) {
+            return;
+        }
     }
+    let _ = fs::write(&target, bytes);
 }
 
 /// 校验/恢复一个资源文件：
-///  - 文件在：顺手做一次备份，返回 "ok"
-///  - 文件丢了但备份里有：复制回原路径，返回 "restored"
+///  - 文件在：顺手把内容同步到该路径的备份，返回 "ok"
+///  - 文件丢了但该路径有备份：复制回原路径，返回 "restored"
 ///  - 都没有：返回 "missing"
 fn restore_asset_file(path_str: &str) -> &'static str {
     let p = Path::new(path_str);
-    if p.is_file() {
-        if let (Some(name), Ok(bytes)) = (p.file_name().and_then(|s| s.to_str()), fs::read(p)) {
-            backup_asset_bytes(name, &bytes);
-        }
+    if let Ok(bytes) = fs::read(p) {
+        backup_asset_bytes_for(p, &bytes);
         return "ok";
     }
-    let name = match p.file_name().and_then(|s| s.to_str()) {
-        Some(n) => n,
-        None => return "missing",
-    };
-    let suffix = format!("_{name}");
-    let dir = backup_dir();
-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
-    if let Ok(rd) = fs::read_dir(&dir) {
-        for ent in rd.flatten() {
-            let pth = ent.path();
-            let fname = pth.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if fname.ends_with(&suffix) {
-                if let Ok(md) = ent.metadata() {
-                    if let Ok(mt) = md.modified() {
-                        if best.as_ref().map(|(t, _)| mt > *t).unwrap_or(true) {
-                            best = Some((mt, pth));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if let Some((_, src)) = best {
+    let bak = backup_file_for(p);
+    if bak.is_file() {
         if let Some(parent) = p.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if fs::copy(&src, p).is_ok() {
+        if fs::copy(&bak, p).is_ok() {
             return "restored";
         }
     }
@@ -398,8 +380,7 @@ fn save_asset_from_data_url(dir: &str, name: &str, data_url: &str) -> Result<Str
         n += 1;
     }
     fs::write(&target, &bytes).map_err(|e| format!("写入失败: {e}"))?;
-    let tname = target.file_name().and_then(|s| s.to_str()).unwrap_or("asset");
-    backup_asset_bytes(tname, &bytes);
+    backup_asset_bytes_for(&target, &bytes);
     Ok(target.to_string_lossy().into_owned().replace('\\', "/"))
 }
 
@@ -429,8 +410,7 @@ fn import_asset_to_folder(dir: &str, src: &str) -> Result<String, String> {
     }
     fs::copy(srcp, &target).map_err(|e| format!("复制失败: {e}"))?;
     if let Ok(bytes) = fs::read(&target) {
-        let tname = target.file_name().and_then(|s| s.to_str()).unwrap_or("asset");
-        backup_asset_bytes(tname, &bytes);
+        backup_asset_bytes_for(&target, &bytes);
     }
     Ok(target.to_string_lossy().into_owned().replace('\\', "/"))
 }
