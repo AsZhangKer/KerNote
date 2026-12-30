@@ -101,6 +101,7 @@
       grid: true,
       snapGrid: false,
       closePrompt: true,
+      autoStart: false,
       listSort: 'layerAsc',
       listGroup: 'none',
       showFilter: 'all',
@@ -269,6 +270,7 @@
       if (typeof saved.grid === 'boolean') d.grid = saved.grid;
       if (typeof saved.snapGrid === 'boolean') d.snapGrid = saved.snapGrid;
       if (typeof saved.closePrompt === 'boolean') d.closePrompt = saved.closePrompt;
+      if (typeof saved.autoStart === 'boolean') d.autoStart = saved.autoStart;
       if (['layerAsc', 'layerDesc', 'alphaAsc', 'alphaDesc'].includes(saved.listSort)) d.listSort = saved.listSort;
       if (['none', 'type', 'customTitle', 'tag'].includes(saved.listGroup)) d.listGroup = saved.listGroup;
       if (saved.showFilter === 'all') d.showFilter = 'all';
@@ -3678,7 +3680,8 @@
     }
     html += '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-grid"' + (s.grid ? ' checked' : '') + ' style="width:16px;height:16px"> 显示点阵网格</label>' +
       '<label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-snap"' + (s.snapGrid ? ' checked' : '') + ' style="width:16px;height:16px"> 拖动时吸附网格</label></div>' +
-      '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-close-prompt"' + (s.closePrompt !== false ? ' checked' : '') + ' style="width:16px;height:16px"> 关闭时提示保存未保存的修改</label></div>';
+      '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-close-prompt"' + (s.closePrompt !== false ? ' checked' : '') + ' style="width:16px;height:16px"> 关闭时提示保存未保存的修改</label></div>' +
+      '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-autostart"' + (s.autoStart ? ' checked' : '') + ' style="width:16px;height:16px"> 开机自启（开机后自动最小化到托盘，不显示主窗口）</label></div>';
     html += '<div class="sheet-foot"><button class="btn tonal" id="font-reset">恢复默认</button></div>';
     html += '</aside>';
     openOverlay(html, true);
@@ -3699,6 +3702,7 @@
       grid: $('#f-grid').checked,
       snapGrid: $('#f-snap').checked,
       closePrompt: $('#f-close-prompt') ? $('#f-close-prompt').checked : true,
+      autoStart: $('#f-autostart') ? $('#f-autostart').checked : false,
     });
     const apply = () => {
       const cur = state.doc.settings;
@@ -3714,6 +3718,15 @@
       inp.addEventListener('input', apply);
       inp.addEventListener('change', apply);
     });
+    const autoCb = $('#f-autostart');
+    if (autoCb) {
+      autoCb.addEventListener('change', () => {
+        if (!window.ipc) { showToast('仅桌面端支持开机自启'); return; }
+        ipc('setautostart', autoCb.checked ? '1' : '0')
+          .then(() => showToast(autoCb.checked ? '已开启开机自启：开机后挂在托盘' : '已关闭开机自启'))
+          .catch((e) => showToast('设置开机自启失败：' + ((e && e.message) || '未知原因')));
+      });
+    }
     $('#sheet-close').addEventListener('click', closeOverlay);
     $('#font-reset').addEventListener('click', () => {
       $('#f-body-zh').value = ''; $('#f-body-en').value = ''; $('#f-body-size').value = 15;
@@ -3722,6 +3735,7 @@
       $('#f-line-height').value = 1.6;
       $('#f-grid').checked = true; $('#f-snap').checked = false;
       const cp = $('#f-close-prompt'); if (cp) cp.checked = true;
+      const as = $('#f-autostart'); if (as) as.checked = false;
       apply();
     });
   }

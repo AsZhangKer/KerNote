@@ -1114,6 +1114,38 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
     });
 }
 
+/// 开关开机自启：在 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 写入/删除 KerNote 项
+fn set_autostart(enable: bool) -> Result<(), String> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegOpenKeyExW(hkey: isize, sub: *const u16, opts: u32, sam: u32, out: *mut isize) -> i32;
+        fn RegSetValueExW(hkey: isize, name: *const u16, reserved: u32, ty: u32, data: *const u8, cb: u32) -> i32;
+        fn RegDeleteValueW(hkey: isize, name: *const u16) -> i32;
+        fn RegCloseKey(hkey: isize) -> i32;
+    }
+    const HKCU: isize = 0x80000001u32 as i32 as isize;
+    const KEY_SET_VALUE: u32 = 0x0002;
+    let sub: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0".encode_utf16().collect();
+    let name: Vec<u16> = "KerNote\0".encode_utf16().collect();
+    unsafe {
+        let mut hk: isize = 0;
+        if RegOpenKeyExW(HKCU, sub.as_ptr(), 0, KEY_SET_VALUE, &mut hk) != 0 {
+            return Err("无法打开注册表启动项".into());
+        }
+        let ok = if enable {
+            let exe = std::env::current_exe().map_err(|e| format!("取程序路径失败: {e}"))?;
+            let cmd = format!("\"{}\" --tray", exe.to_string_lossy());
+            let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+            RegSetValueExW(hk, name.as_ptr(), 0, 1, wide.as_ptr() as *const u8, (wide.len() * 2) as u32) == 0
+        } else {
+            // 不存在也视为成功
+            RegDeleteValueW(hk, name.as_ptr()) == 0 || true
+        };
+        RegCloseKey(hk);
+        if ok { Ok(()) } else { Err("写入开机启动项失败".into()) }
+    }
+}
+
 /// 自绘标题栏拖动时保存的「光标 - 窗口左上角」偏移（物理像素）
 static GRAB: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
 
@@ -1317,9 +1349,12 @@ fn main() {
 
     let icon_rgba = include_bytes!("icon.rgba").to_vec();
     let window_icon = tao::window::Icon::from_rgba(icon_rgba, 128, 128).ok();
+    // 开机自启时带 --tray 参数：直接挂在托盘，不显示主窗口
+    let start_hidden = std::env::args().any(|a| a == "--tray");
     let window = WindowBuilder::new()
         .with_title("KerNote")
         .with_window_icon(window_icon)
+        .with_visible(!start_hidden)
         .with_decorations(false)
         .with_undecorated_shadow(true)
         .with_inner_size(tao::dpi::LogicalSize::new(1320.0, 860.0))
@@ -1539,6 +1574,22 @@ fn main() {
                         let _ = webview.evaluate_script(&format!(
                             "window.__ipcResolve && window.__ipcResolve({id}, true, '')"
                         ));
+                    }
+                    "setautostart" => {
+                        let res = set_autostart(payload.trim() == "1");
+                        match res {
+                            Ok(_) => {
+                                let _ = webview.evaluate_script(&format!(
+                                    "window.__ipcResolve && window.__ipcResolve({id}, true, '')"
+                                ));
+                            }
+                            Err(e) => {
+                                let _ = webview.evaluate_script(&format!(
+                                    "window.__ipcResolve && window.__ipcResolve({id}, false, {})",
+                                    js_string(&e)
+                                ));
+                            }
+                        }
                     }
                     "dlgsaveas" => {
                         let path = save_as_dialog(&payload).unwrap_or_default();
