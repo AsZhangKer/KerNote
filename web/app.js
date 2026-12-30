@@ -4533,6 +4533,7 @@
       state.doc.blocks = saved.blocks;
       state.doc.assets = saved.assets && typeof saved.assets === 'object' ? saved.assets : {};
       state.doc.connectors = Array.isArray(saved.connectors) ? saved.connectors : [];
+      state.doc.tags = Array.isArray(saved.tags) ? saved.tags : [];
       state.doc.settings = mergeSettings(saved.settings);
       if (saved.view && isFinite(saved.view.x) && isFinite(saved.view.y)) {
         state.view = { x: +saved.view.x || 0, y: +saved.view.y || 0, scale: clamp(+saved.view.scale || 1, 0.1, 4) };
