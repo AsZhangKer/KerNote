@@ -1613,3 +1613,6 @@ input[type="color"]::-webkit-color-swatch {
 .setting-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .setting-title { font: 500 14px/1.4 var(--font-ui); color: var(--on-surface); }
 .setting-note { font: 400 12px/1.45 var(--font-ui); color: var(--on-surface-variant); }
+
+/* 设置按钮停靠在左侧工具栏最底部（左下角） */
+#toolbar #btn-settings { margin-top: auto; }
