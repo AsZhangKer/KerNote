@@ -3706,10 +3706,6 @@
       }
       html += '</div>';
     }
-    html += '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-grid"' + (s.grid ? ' checked' : '') + ' style="width:16px;height:16px"> 显示点阵网格</label>' +
-      '<label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-snap"' + (s.snapGrid ? ' checked' : '') + ' style="width:16px;height:16px"> 拖动时吸附网格</label></div>' +
-      '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-close-prompt"' + (s.closePrompt !== false ? ' checked' : '') + ' style="width:16px;height:16px"> 关闭时提示保存未保存的修改</label></div>' +
-      '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-autostart"' + (s.autoStart ? ' checked' : '') + ' style="width:16px;height:16px"> 开机自启（开机后自动最小化到托盘，不显示主窗口）</label></div>';
     html += '<div class="sheet-foot"><button class="btn tonal" id="font-reset">恢复默认</button></div>';
     html += '</aside>';
     openOverlay(html, true);
@@ -3727,18 +3723,10 @@
         code: clamp(parseFloat($('#f-code-size').value) || 13, 8, 72),
       },
       lineHeight: clamp(parseFloat($('#f-line-height').value) || 1.6, 1.0, 3.0),
-      grid: $('#f-grid').checked,
-      snapGrid: $('#f-snap').checked,
-      closePrompt: $('#f-close-prompt') ? $('#f-close-prompt').checked : true,
-      autoStart: $('#f-autostart') ? $('#f-autostart').checked : false,
     });
     const apply = () => {
-      const cur = state.doc.settings;
-      const next = Object.assign(defaultSettings(), readForm());
-      next.shortcuts = cur.shortcuts || defaultShortcuts();
-      next.theme = cur.theme || next.theme;
-      next.rightbarOpen = !!cur.rightbarOpen;
-      state.doc.settings = next;
+      // 只覆盖字体相关字段，其它设置（网格、保存提醒、自启、列表排序/过滤等）原样保留
+      state.doc.settings = Object.assign(defaultSettings(), state.doc.settings, readForm());
       applySettings();
       scheduleSave();
     };
@@ -3746,26 +3734,57 @@
       inp.addEventListener('input', apply);
       inp.addEventListener('change', apply);
     });
-    const autoCb = $('#f-autostart');
-    if (autoCb) {
-      autoCb.addEventListener('change', () => {
-        if (!window.ipc) { showToast('仅桌面端支持开机自启'); return; }
-        ipc('setautostart', autoCb.checked ? '1' : '0')
-          .then(() => showToast(autoCb.checked ? '已开启开机自启：开机后挂在托盘' : '已关闭开机自启'))
-          .catch((e) => showToast('设置开机自启失败：' + ((e && e.message) || '未知原因')));
-      });
-    }
     $('#sheet-close').addEventListener('click', closeOverlay);
     $('#font-reset').addEventListener('click', () => {
       $('#f-body-zh').value = ''; $('#f-body-en').value = ''; $('#f-body-size').value = 15;
       $('#f-title-zh').value = ''; $('#f-title-en').value = ''; $('#f-title-size').value = 21;
       $('#f-code-zh').value = ''; $('#f-code-en').value = ''; $('#f-code-size').value = 13;
       $('#f-line-height').value = 1.6;
-      $('#f-grid').checked = true; $('#f-snap').checked = false;
-      const cp = $('#f-close-prompt'); if (cp) cp.checked = true;
-      const as = $('#f-autostart'); if (as) as.checked = false;
       apply();
     });
+  }
+
+  // 设置面板（左下角设置按钮打开）：网格、保存提醒、开机自启等非字体设置
+  function openSettingsDialog() {
+    const s = state.doc.settings;
+    const row = (id, checked, label, note) =>
+      '<label class="setting-row"><input type="checkbox" id="' + id + '"' + (checked ? ' checked' : '') + '>' +
+      '<span class="setting-text"><span class="setting-title">' + label + '</span>' +
+      (note ? '<span class="setting-note">' + note + '</span>' : '') + '</span></label>';
+    let html = '<aside class="sheet" role="dialog" aria-label="设置">';
+    html += '<div class="sheet-head"><h2>设置</h2><button class="icon-btn" id="sheet-close" data-icon="close" aria-label="关闭"></button></div>';
+    html += '<p class="sheet-sub">这里的改动立即生效并自动保存。</p>';
+    html += '<div class="font-group">';
+    html += row('s-grid', s.grid, '显示点阵网格');
+    html += row('s-snap', s.snapGrid, '拖动时吸附网格');
+    html += '</div><div class="font-group">';
+    html += row('s-close-prompt', s.closePrompt !== false, '关闭时提示保存未保存的修改', '关闭后从托盘退出时直接保存并退出');
+    html += row('s-autostart', s.autoStart, '开机自启', '开机后自动最小化到托盘，不显示主窗口');
+    html += '</div></aside>';
+    openOverlay(html, true);
+    mountIcons();
+    const apply = () => {
+      state.doc.settings = Object.assign(defaultSettings(), state.doc.settings, {
+        grid: $('#s-grid').checked,
+        snapGrid: $('#s-snap').checked,
+        closePrompt: $('#s-close-prompt').checked,
+        autoStart: $('#s-autostart').checked,
+      });
+      applySettings();
+      scheduleSave();
+    };
+    $$('input[type="checkbox"]', overlay).forEach((cb) => {
+      cb.addEventListener('change', () => {
+        apply();
+        if (cb.id === 's-autostart') {
+          if (!window.ipc) { showToast('仅桌面端支持开机自启'); return; }
+          ipc('setautostart', cb.checked ? '1' : '0')
+            .then(() => showToast(cb.checked ? '已开启开机自启：开机后挂在托盘' : '已关闭开机自启'))
+            .catch((e) => showToast('设置开机自启失败：' + ((e && e.message) || '未知原因')));
+        }
+      });
+    });
+    $('#sheet-close').addEventListener('click', closeOverlay);
   }
 
   function extractAccentFromImage(dataUrl) {
@@ -4690,6 +4709,7 @@
     $('#btn-undo').addEventListener('click', undo);
     $('#btn-redo').addEventListener('click', redo);
     $('#btn-fonts').addEventListener('click', openFontsDialog);
+    $('#btn-settings').addEventListener('click', openSettingsDialog);
     $('#btn-theme').addEventListener('click', openThemeDialog);
     $('#btn-save').addEventListener('click', saveKnf);
     $('#btn-load').addEventListener('click', loadKnf);
