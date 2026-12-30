@@ -17,6 +17,7 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <button class="icon-btn" id="btn-search" data-icon="search" title="搜索全部内容 (Ctrl+F)" aria-label="搜索"></button>
       <button class="icon-btn" id="btn-undo" data-icon="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"></button>
       <button class="icon-btn" id="btn-redo" data-icon="redo" title="重做 (Ctrl+Shift+Z)" aria-label="重做"></button>
       <span class="topbar-sep" aria-hidden="true"></span>
@@ -33,6 +34,15 @@
       <button class="icon-btn win-btn close" id="win-close" data-icon="close" title="关闭" aria-label="关闭"></button>
     </div>
   </header>
+
+  <div id="search-box" hidden>
+    <div class="search-field">
+      <span class="search-ico" data-icon="search"></span>
+      <input id="search-input" placeholder="搜索全部内容…" spellcheck="false" autocomplete="off">
+      <button class="icon-btn sm" id="search-close" data-icon="close" aria-label="关闭搜索"></button>
+    </div>
+    <div id="search-results" hidden></div>
+  </div>
 
   <aside id="toolbar" aria-label="工具栏">
     <button class="tool-btn active" data-tool="select" data-icon="cursor" title="选择 (V)" aria-label="选择"></button>

@@ -30,6 +30,7 @@
     down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
     front: '<path d="m17 11-5-5-5 5"/><path d="m17 18-5-5-5 5"/>',
     back: '<path d="m7 6 5 5 5-5"/><path d="m7 13 5 5 5-5"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     play: '<polygon points="7 4 20 12 7 20 7 4"/>',
     pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
     volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
