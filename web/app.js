@@ -2261,6 +2261,12 @@
     insertBlock(b);
     return b;
   }
+  function revealPath(p) {
+    if (!p || !window.ipc) return;
+    ipc('reveal', p).then((r) => {
+      if (r === 'missing') showToast('文件已不存在：' + baseName(p) + '（已在资源管理器中打开它原来的文件夹）');
+    }).catch(() => {});
+  }
   function mediaPathOf(b) {
     if (!b || (b.type !== 'image' && b.type !== 'video')) return '';
     const a = b.assetId && state.doc.assets[b.assetId];
@@ -3361,7 +3367,7 @@
       if (mp) {
         items.push({ sep: true });
         items.push({ icon: 'copy', label: '复制文件路径', fn: () => { writeSystemText(mp); showToast('已复制文件路径'); } });
-        items.push({ icon: 'folder', label: '打开文件所在位置', fn: () => { if (window.ipc) ipc('reveal', mp).catch(() => {}); } });
+        items.push({ icon: 'folder', label: '打开文件所在位置', fn: () => revealPath(mp) });
       }
       if (single && (single.type === 'code' || single.type === 'markdown' || single.type === 'text')) {
         const label = single.type === 'code' ? '导出为源码文件' : single.type === 'markdown' ? '导出为 .md 文件' : '导出为 .txt 文件';
@@ -4301,7 +4307,7 @@
     }
     if (b.type === 'image' || b.type === 'video') {
       const mp = mediaPathOf(b);
-      if (mp) items.push({ icon: 'folder', label: '打开所在目录', fn: () => { if (window.ipc) ipc('reveal', mp).catch(() => {}); } });
+      if (mp) items.push({ icon: 'folder', label: '打开所在目录', fn: () => revealPath(mp) });
     }
     if (b.type === 'table') items.push({ icon: '', label: '转为Markdown表格', fn: () => tableToMarkdownBlock(b) });
     renderCtxMenu(x, y, items);

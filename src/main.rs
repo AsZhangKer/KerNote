@@ -1575,11 +1575,32 @@ fn main() {
                         ));
                     }
                     "reveal" => {
-                        let _ = std::process::Command::new("explorer")
-                            .arg(format!("/select,{}", payload))
-                            .spawn();
+                        // 资源路径里存的是正斜杠，explorer 只认反斜杠；用 raw_arg 传原始命令行，
+                        // 避免命令行被再包一层引号导致 /select 解析失败、打开成默认文件夹
+                        use std::os::windows::process::CommandExt;
+                        let native = payload.replace('/', "\\");
+                        let p = Path::new(&native);
+                        let status = if p.is_file() {
+                            let _ = std::process::Command::new("explorer")
+                                .raw_arg(format!("/select,\"{}\"", native))
+                                .spawn();
+                            "ok"
+                        } else if let Some(parent) = p.parent() {
+                            if parent.is_dir() {
+                                // 文件确实不在了：打开它应该所在的文件夹，而不是跳去别处
+                                let _ = std::process::Command::new("explorer")
+                                    .raw_arg(format!("\"{}\"", parent.to_string_lossy()))
+                                    .spawn();
+                                "missing"
+                            } else {
+                                "missing"
+                            }
+                        } else {
+                            "missing"
+                        };
                         let _ = webview.evaluate_script(&format!(
-                            "window.__ipcResolve && window.__ipcResolve({id}, true, '')"
+                            "window.__ipcResolve && window.__ipcResolve({id}, true, {})",
+                            js_string(status)
                         ));
                     }
                     "saveasset" => {
