@@ -1586,3 +1586,13 @@ input[type="color"]::-webkit-color-swatch {
 #tag-new-name:focus { border: 2px solid var(--primary); padding: 0 11px; }
 .tag-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 .blist-group .bg-title { display: inline-flex; align-items: center; }
+
+/* 二级菜单改为 JS 控制展开（带收起延迟），关闭纯 :hover 的即时收起 */
+.ctx-item.has-sub:hover > .ctx-sub { display: none; }
+.ctx-item.has-sub.open > .ctx-sub { display: block; }
+.ctx-sub { left: calc(100% - 2px); }
+
+/* 二级菜单改为 JS 控制展开（带收起延迟），关闭纯 :hover 的即时收起 */
+.ctx-item.has-sub:hover > .ctx-sub { display: none; }
+.ctx-item.has-sub.open > .ctx-sub { display: block; }
+.ctx-sub { left: calc(100% - 2px); }

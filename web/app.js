@@ -3410,10 +3410,16 @@
     ctxMenu.innerHTML = html;
     ctxMenu.hidden = false;
     // 子菜单向左弹出，避免超出窗口右边缘
+    // 二级菜单：JS 控制展开/收起，并留出 320ms 的“宽容时间” + 与主菜单略微重叠，
+    // 鼠标从父项移向子菜单的途中（斜着走、跨过接缝）不会立刻收起
     $$('.has-sub', ctxMenu).forEach((p) => {
-      p.addEventListener('pointerenter', () => {
-        const sub = p.querySelector('.ctx-sub');
-        if (!sub) return;
+      const sub = p.querySelector('.ctx-sub');
+      if (!sub) return;
+      let closeTimer = 0;
+      const openSub = () => {
+        clearTimeout(closeTimer);
+        $$('.has-sub.open', ctxMenu).forEach((o) => { if (o !== p) o.classList.remove('open'); });
+        p.classList.add('open');
         sub.style.left = '';
         sub.style.right = '';
         sub.style.top = '';
@@ -3422,7 +3428,7 @@
         // 右侧放不下时翻到主菜单左边显示
         if (r.right > window.innerWidth - 6) {
           sub.style.left = 'auto';
-          sub.style.right = 'calc(100% + 2px)';
+          sub.style.right = 'calc(100% - 2px)';
           r = sub.getBoundingClientRect();
         }
         // 底部放不下时往上贴
@@ -3430,7 +3436,17 @@
           sub.style.top = 'auto';
           sub.style.bottom = '-6px';
         }
-      });
+      };
+      const scheduleClose = () => {
+        clearTimeout(closeTimer);
+        closeTimer = setTimeout(() => {
+          if (!p.isConnected) return;
+          p.classList.remove('open');
+        }, 320);
+      };
+      p.addEventListener('pointerenter', openSub);
+      p.addEventListener('pointerleave', scheduleClose);
+      sub.addEventListener('pointerenter', () => clearTimeout(closeTimer));
     });
     const mw = ctxMenu.offsetWidth, mh = ctxMenu.offsetHeight;
     ctxMenu.style.left = Math.max(4, Math.min(x, window.innerWidth - mw - 8)) + 'px';
