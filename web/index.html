@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KerNote</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">K</span>
+      <div id="doc-title-wrap" class="doc-title-wrap" title="点击修改名称，按住拖动窗口">
+        <span id="doc-title-text" class="doc-title-text">未命名画布</span>
+        <input id="doc-title" class="doc-title" value="未命名画布" spellcheck="false" maxlength="60" aria-label="画布名称" hidden>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="btn-undo" data-icon="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"></button>
+      <button class="icon-btn" id="btn-redo" data-icon="redo" title="重做 (Ctrl+Shift+Z)" aria-label="重做"></button>
+      <span class="topbar-sep" aria-hidden="true"></span>
+      <button class="text-btn" id="btn-save" title="保存为 .knf 文件"><span data-icon="save"></span><span>保存</span></button>
+      <button class="text-btn" id="btn-load" title="加载 .knf 文件"><span data-icon="folder"></span><span>加载</span></button>
+      <span class="topbar-sep" aria-hidden="true"></span>
+      <button class="text-btn" id="btn-fonts" title="字体设置"><span data-icon="type"></span><span>字体</span></button>
+      <button class="text-btn" id="btn-theme" title="外观设置（主题/强调色/块背景色）"><span data-icon="palette"></span><span>外观</span></button>
+      <button class="icon-btn" id="btn-panel" data-icon="panel" title="显示/隐藏右侧栏" aria-label="右侧栏"></button>
+      <button class="icon-btn" id="btn-help" data-icon="keyboard" title="快捷键" aria-label="快捷键"></button>
+      <span class="win-sep" aria-hidden="true"></span>
+      <button class="icon-btn win-btn" id="win-min" data-icon="minus" title="最小化" aria-label="最小化"></button>
+      <button class="icon-btn win-btn" id="win-max" data-icon="square" title="最大化/还原" aria-label="最大化"></button>
+      <button class="icon-btn win-btn close" id="win-close" data-icon="close" title="关闭" aria-label="关闭"></button>
+    </div>
+  </header>
+
+  <aside id="toolbar" aria-label="工具栏">
+    <button class="tool-btn active" data-tool="select" data-icon="cursor" title="选择 (V)" aria-label="选择"></button>
+    <span class="tool-sep" aria-hidden="true"></span>
+    <button class="tool-btn" data-add="text" data-icon="type" title="文本块" aria-label="文本块"></button>
+    <button class="tool-btn" data-add="markdown" data-icon="markdown" title="Markdown 块" aria-label="Markdown 块"></button>
+    <button class="tool-btn" data-add="code" data-icon="code" title="代码块" aria-label="代码块"></button>
+    <button class="tool-btn" data-add="image" data-icon="image" title="图片块" aria-label="图片块"></button>
+    <button class="tool-btn" data-add="video" data-icon="video" title="视频块" aria-label="视频块"></button>
+    <button class="tool-btn" data-add="table" data-icon="table" title="表格块" aria-label="表格块"></button>
+    <button class="tool-btn" data-add="rich" data-icon="rich" title="混排块（文本/图片/视频/音频/代码/Markdown）" aria-label="混排块"></button>
+    <span class="tool-sep" aria-hidden="true"></span>
+    <button class="tool-btn" data-tool="connect" data-icon="connector" title="流程连接线：依次点击两个块（Esc 取消）" aria-label="流程连接线"></button>
+  </aside>
+
+  <main id="viewport">
+    <div id="world"></div>
+    <div id="guides" aria-hidden="true"></div>
+    <div id="marquee" hidden></div>
+    <div id="empty-hint">
+      <p class="hint-title">空白画布</p>
+      <p class="hint-text">双击任意位置创建文本块，或从左侧工具栏插入内容。拖入图片、视频、Markdown 文件也能直接生成块。</p>
+    </div>
+    <section id="props" hidden></section>
+  </main>
+
+  <aside id="rightbar">
+    <section id="blocklist">
+      <div class="sidebar-head"><span>内容块</span><span class="sidebar-count" id="block-count">0</span></div>
+      <div id="block-items"></div>
+    </section>
+  </aside>
+
+  <footer id="statusbar">
+    <div class="status-left">
+      <button class="icon-btn sm" id="zoom-out" data-icon="minus" title="缩小 (Ctrl+-)" aria-label="缩小"></button>
+      <button class="zoom-label" id="zoom-label" title="重置为 100% (Ctrl+0)">100%</button>
+      <button class="icon-btn sm" id="zoom-in" data-icon="plus" title="放大 (Ctrl+=)" aria-label="放大"></button>
+      <button class="icon-btn sm" id="zoom-fit" data-icon="fit" title="缩放到全部内容 (Shift+1)" aria-label="缩放到全部内容"></button>
+    </div>
+    <div class="status-right">
+      <span id="status-coords">0, 0</span>
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="status-sel">未选择</span>
+    </div>
+  </footer>
+</div>
+
+<div id="win-edges" aria-hidden="true">
+  <div data-win-resize="n"></div><div data-win-resize="s"></div>
+  <div data-win-resize="e"></div><div data-win-resize="w"></div>
+  <div data-win-resize="ne"></div><div data-win-resize="nw"></div>
+  <div data-win-resize="se"></div><div data-win-resize="sw"></div>
+</div>
+<div id="ctx-menu" hidden></div>
+<div id="overlay" hidden></div>
+<div id="toast" hidden></div>
+
+<input type="file" id="file-image" accept="image/*" hidden>
+<input type="file" id="file-video" accept="video/*" hidden>
+
+<script>/*__JS__*/</script>
+</body>
+</html>
