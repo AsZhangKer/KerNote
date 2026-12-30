@@ -612,6 +612,56 @@ fn save_as_dialog(default_name: &str) -> Option<String> {
 
 // ============ 系统托盘 ============
 static TRAY_PROXY: std::sync::Mutex<Option<EventLoopProxy<UserEvent>>> = std::sync::Mutex::new(None);
+static TRAY_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static TRAY_NID: std::sync::Mutex<Option<NotifyIconDataW>> = std::sync::Mutex::new(None);
+static TASKBAR_CREATED_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// 注册托盘图标（NIM_ADD + 版本 4），成功返回 true
+fn tray_register(nid: &NotifyIconDataW) -> bool {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn Shell_NotifyIconW(msg: u32, data: *const NotifyIconDataW) -> i32;
+    }
+    let ok = unsafe { Shell_NotifyIconW(0, nid) };
+    if ok == 0 {
+        return false;
+    }
+    let mut v4 = *nid;
+    v4.u_version = 4;
+    unsafe { Shell_NotifyIconW(4, &v4) }; // NIM_SETVERSION
+    true
+}
+
+/// 退出前移除托盘图标，避免任务栏留下“幽灵图标”
+fn tray_remove() {
+    let hwnd = TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if hwnd == 0 {
+        return;
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn Shell_NotifyIconW(msg: u32, data: *const NotifyIconDataW) -> i32;
+    }
+    let nid = NotifyIconDataW {
+        cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
+        hwnd,
+        u_id: 1,
+        u_flags: 0,
+        u_callback_message: 0,
+        h_icon: 0,
+        sz_tip: [0; 128],
+        dw_state: 0,
+        dw_state_mask: 0,
+        sz_info: [0; 256],
+        u_version: 0,
+        sz_info_title: [0; 64],
+        dw_info_flags: 0,
+        guid_item: [0; 16],
+        h_balloon_icon: 0,
+    };
+    unsafe { Shell_NotifyIconW(2, &nid) }; // NIM_DELETE
+    TRAY_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+}
 
 #[repr(C)]
 #[allow(non_snake_case)]
@@ -631,6 +681,7 @@ struct WndClassExW {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct NotifyIconDataW {
     cb_size: u32,
     hwnd: isize,
@@ -651,6 +702,14 @@ struct NotifyIconDataW {
 
 const TRAY_MSG: u32 = 0x8000 + 1; // WM_APP + 1
 
+fn tray_log(_line: &str) {}
+
+fn tray_send(ev: UserEvent) {
+    if let Some(p) = TRAY_PROXY.lock().unwrap().as_ref() {
+        let _ = p.send_event(ev);
+    }
+}
+
 unsafe extern "system" fn tray_wndproc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -660,20 +719,42 @@ unsafe extern "system" fn tray_wndproc(hwnd: isize, msg: u32, wparam: usize, lpa
         fn DestroyMenu(menu: isize) -> i32;
         fn GetCursorPos(pt: *mut PointI) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
-        fn PostMessageW(hwnd: isize, msg: u32, wp: usize, lp: isize) -> i32;
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        fn AttachThreadInput(attach: u32, attach_to: u32, on: i32) -> i32;
         fn DefWindowProcW(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isize;
     }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    if msg == 0x0083 {
+        tray_log("wndproc start");
+    }
+    // 任务栏重启（explorer 崩溃/重启）后会广播 TaskbarCreated，需要重新添加图标
+    if msg != 0 && msg == TASKBAR_CREATED_MSG.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(nid) = *TRAY_NID.lock().unwrap() {
+            tray_register(&nid);
+            tray_log("tray re-added after TaskbarCreated");
+        }
+        return 0;
+    }
     if msg == TRAY_MSG {
-        let ev = (lparam as u32) & 0xFFFF;
-        // WM_LBUTTONDBLCLK / WM_LBUTTONUP -> 显示窗口
-        if ev == 0x0203 || ev == 0x0202 {
-            if let Some(p) = TRAY_PROXY.lock().unwrap().as_ref() {
-                let _ = p.send_event(UserEvent::TrayShow);
-            }
+        // 兼容两种回调格式：
+        // 旧版（未 SetVersion）：wParam = uID，lParam LOWORD = 鼠标消息
+        // 版本 4：wParam LOWORD = NIN_* 事件，lParam = 坐标
+        let wp_lo = (wparam as u32) & 0xFFFF;
+        let lp_lo = (lparam as u32) & 0xFFFF;
+        tray_log(&format!("tray msg wp=0x{wp_lo:04x} lp=0x{lp_lo:04x}"));
+        // 不同 Windows 版本/回调格式里事件码可能出现在 wParam 低字或 lParam 低字，两处都认
+        let hit = |codes: &[u32]| codes.contains(&wp_lo) || codes.contains(&lp_lo);
+        // 左键单击 / 双击 / NIN_SELECT / NIN_KEYSELECT -> 显示主窗口
+        if hit(&[0x0202, 0x0203, 0x0400, 0x0401]) {
+            tray_send(UserEvent::TrayShow);
             return 0;
         }
-        // WM_RBUTTONUP / WM_CONTEXTMENU -> 弹出菜单
-        if ev == 0x0205 || ev == 0x007B {
+        // 右键抬起 / 上下文菜单键 -> 弹出菜单
+        if hit(&[0x0205, 0x007B]) {
             unsafe {
                 let menu = CreatePopupMenu();
                 let show_text: Vec<u16> = "显示主窗口\0".encode_utf16().collect();
@@ -683,28 +764,34 @@ unsafe extern "system" fn tray_wndproc(hwnd: isize, msg: u32, wparam: usize, lpa
                 AppendMenuW(menu, 0, 2, exit_text.as_ptr());
                 let mut pt = PointI { x: 0, y: 0 };
                 GetCursorPos(&mut pt);
+                // 弹出菜单前必须把本窗口切到前台，否则 TrackPopupMenu 会立刻返回；
+                // 用 AttachThreadInput 借一下前台线程的输入队列权限
+                let fg = GetForegroundWindow();
+                let fg_tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+                let cur_tid = GetCurrentThreadId();
+                let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
                 SetForegroundWindow(hwnd);
-                TrackPopupMenu(menu, 0x0002 | 0x0020 | 0x0100, pt.x, pt.y, 0, hwnd, std::ptr::null());
-                PostMessageW(hwnd, 0, 0, 0);
+                // TPM_RETURNCMD：直接拿到选中的菜单项 id
+                let cmd = TrackPopupMenu(menu, 0x0002 | 0x0100 | 0x0020, pt.x, pt.y, 0, hwnd, std::ptr::null());
+                if attached {
+                    AttachThreadInput(cur_tid, fg_tid, 0);
+                }
                 DestroyMenu(menu);
+                if cmd == 1 {
+                    tray_send(UserEvent::TrayShow);
+                } else if cmd == 2 {
+                    tray_send(UserEvent::TrayExit);
+                }
             }
             return 0;
         }
         return 0;
     }
     if msg == 0x0111 {
-        // WM_COMMAND
+        // WM_COMMAND（菜单若不走 TPM_RETURNCMD 会走这里）
         match wparam & 0xFFFF {
-            1 => {
-                if let Some(p) = TRAY_PROXY.lock().unwrap().as_ref() {
-                    let _ = p.send_event(UserEvent::TrayShow);
-                }
-            }
-            2 => {
-                if let Some(p) = TRAY_PROXY.lock().unwrap().as_ref() {
-                    let _ = p.send_event(UserEvent::TrayExit);
-                }
-            }
+            1 => tray_send(UserEvent::TrayShow),
+            2 => tray_send(UserEvent::TrayExit),
             _ => {}
         }
         return 0;
@@ -712,7 +799,7 @@ unsafe extern "system" fn tray_wndproc(hwnd: isize, msg: u32, wparam: usize, lpa
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// 在独立线程创建托盘图标（消息循环只处理托盘）
+/// 在独立线程创建托盘图标（自己的隐藏窗口和消息循环）
 fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
     *TRAY_PROXY.lock().unwrap() = Some(proxy);
     std::thread::spawn(move || {
@@ -733,6 +820,7 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
                 bits: *const u8, size: u32, is_icon: i32, ver: u32,
                 cx: i32, cy: i32, flags: u32,
             ) -> isize;
+            fn LoadIconW(inst: isize, name: *const u16) -> isize;
             fn Shell_NotifyIconW(msg: u32, data: *const NotifyIconDataW) -> i32;
             fn GetMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
             fn TranslateMessage(msg: *const Msg) -> i32;
@@ -751,7 +839,7 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
         static ICON_BYTES: &[u8] = include_bytes!("trayicon.bin");
         unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
-            let class_name: Vec<u16> = "KerNoteTray\0".encode_utf16().collect();
+            let class_name: Vec<u16> = "KerNoteTrayWnd\0".encode_utf16().collect();
             let wc = WndClassExW {
                 cbSize: std::mem::size_of::<WndClassExW>() as u32,
                 style: 0,
@@ -766,13 +854,15 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
                 lpszClassName: class_name.as_ptr(),
                 hIconSm: 0,
             };
-            RegisterClassExW(&wc);
-            // HWND_MESSAGE = -3：只收消息的隐藏窗口
-            let hwnd = CreateWindowExW(0, class_name.as_ptr(), class_name.as_ptr(), 0, 0, 0, 0, 0, -3, 0, hinst, std::ptr::null_mut());
+            let atom = RegisterClassExW(&wc);
+            // 普通顶层隐藏窗口（不用 HWND_MESSAGE：消息窗口弹出菜单会立刻关闭）
+            let hwnd = CreateWindowExW(0, class_name.as_ptr(), class_name.as_ptr(), 0, 0, 0, 0, 0, 0, 0, hinst, std::ptr::null_mut());
             if hwnd == 0 {
+                tray_log(&format!("CreateWindowExW failed atom={atom} err={}", std::io::Error::last_os_error()));
                 return;
             }
-            let hicon = CreateIconFromResourceEx(
+            TRAY_HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+            let mut hicon = CreateIconFromResourceEx(
                 ICON_BYTES.as_ptr(),
                 ICON_BYTES.len() as u32,
                 1,
@@ -781,6 +871,9 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
                 32,
                 0,
             );
+            if hicon == 0 {
+                hicon = LoadIconW(0, 32512 as *const u16); // IDI_APPLICATION
+            }
             let mut tip: [u16; 128] = [0; 128];
             for (i, c) in "KerNote".encode_utf16().enumerate() {
                 tip[i] = c;
@@ -789,7 +882,7 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
                 cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
                 hwnd,
                 u_id: 1,
-                u_flags: 0x0000_0002 | 0x0000_0004, // NIF_MESSAGE | NIF_ICON
+                u_flags: 0x0000_0001 | 0x0000_0002 | 0x0000_0004, // NIF_MESSAGE | NIF_ICON | NIF_TIP
                 u_callback_message: TRAY_MSG,
                 h_icon: hicon,
                 sz_tip: tip,
@@ -802,9 +895,36 @@ fn spawn_tray(proxy: EventLoopProxy<UserEvent>) {
                 guid_item: [0; 16],
                 h_balloon_icon: 0,
             };
-            Shell_NotifyIconW(0, &nid); // NIM_ADD
+            {
+                #[link(name = "user32")]
+                unsafe extern "system" {
+                    fn RegisterWindowMessageW(name: *const u16) -> u32;
+                }
+                let name: Vec<u16> = "TaskbarCreated\0".encode_utf16().collect();
+                TASKBAR_CREATED_MSG.store(unsafe { RegisterWindowMessageW(name.as_ptr()) }, std::sync::atomic::Ordering::Relaxed);
+            }
+            *TRAY_NID.lock().unwrap() = Some(nid);
+            // 任务栏可能还没就绪（刚开机 / explorer 刚重启），重试直到添加成功
+            let mut added = 0;
+            for _ in 0..40 {
+                added = Shell_NotifyIconW(0, &nid);
+                if added != 0 {
+                    let mut nid4 = nid;
+                    nid4.u_version = 4;
+                    Shell_NotifyIconW(4, &nid4); // NIM_SETVERSION
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            tray_log(&format!("tray add ok={added} hicon={hicon} hwnd={hwnd} cb={}", nid.cb_size));
+            let _ = hwnd;
             let mut msg: Msg = std::mem::zeroed();
-            while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+            loop {
+                let r = GetMessageW(&mut msg, 0, 0, 0);
+                if r <= 0 {
+                    tray_log(&format!("tray loop exit r={r}"));
+                    break;
+                }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -1053,6 +1173,7 @@ fn main() {
                 );
             }
             Event::UserEvent(UserEvent::TrayShow) => {
+                let _ = window.set_minimized(false);
                 window.set_visible(true);
                 window.set_focus();
             }
@@ -1320,6 +1441,7 @@ fn main() {
                         ));
                     }
                     "winclose" => {
+                        tray_remove();
                         *control_flow = ControlFlow::Exit;
                     }
                     "winresize" => {
