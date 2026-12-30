@@ -95,6 +95,7 @@
       lineHeight: 1.6,
       grid: true,
       snapGrid: false,
+      closePrompt: true,
       shortcuts: defaultShortcuts(),
       rightbarOpen: false,
       theme: { mode: 'auto', accent: '', typeColors: {} },
@@ -112,6 +113,7 @@
       connectors: [],
     },
     view: { x: 0, y: 0, scale: 1 },
+    docPath: '',
     selection: new Set(),
     editing: null,
     clipboard: null,
@@ -256,6 +258,7 @@
       if (typeof saved.lineHeight === 'number') d.lineHeight = saved.lineHeight;
       if (typeof saved.grid === 'boolean') d.grid = saved.grid;
       if (typeof saved.snapGrid === 'boolean') d.snapGrid = saved.snapGrid;
+      if (typeof saved.closePrompt === 'boolean') d.closePrompt = saved.closePrompt;
       if (typeof saved.rightbarOpen === 'boolean') d.rightbarOpen = saved.rightbarOpen;
       if (saved.theme && typeof saved.theme === 'object') {
         if (['auto', 'light', 'dark'].includes(saved.theme.mode)) d.theme.mode = saved.theme.mode;
@@ -2129,6 +2132,26 @@
     const p = centerPos(w, h);
     insertBlock(makeBlock('markdown', Math.round(p.x), Math.round(p.y), w, h, { md: text, mode: 'render' }));
   }
+  // 剪贴板位图（截图等）没有本地路径：先落到文档同目录的 KerNote.File 目录，再按路径引用
+  async function pasteImageFileAsAsset(file) {
+    try {
+      const url = await readFileAsDataUrl(file);
+      if (window.ipc) {
+        const dir = state.docPath ? state.docPath.replace(/[\\/][^\\/]*$/, '') : '';
+        let name = file && file.name ? String(file.name) : '';
+        if (!name || !/\.[A-Za-z0-9]+$/.test(name)) name = 'clipboard-' + Date.now() + '.png';
+        const path = await ipc('saveasset', dir + '\n' + name + '\n' + url);
+        if (path) {
+          insertImageAsset(path, baseName(path));
+          return;
+        }
+      }
+      insertImageAsset(url, (file && file.name) || '剪贴板图片');
+    } catch (e) {
+      showToast('粘贴图片失败');
+    }
+  }
+
   async function pasteSmartFrom(info) {
     if (info.files && info.files.length) { await importFilesByPaths(info.files, null); return; }
     const text = info.text || '';
@@ -2175,7 +2198,7 @@
     if (files && files.length) {
       const img = files.find((f) => f.type && f.type.startsWith('image/'));
       if (img) {
-        readFileAsDataUrl(img).then((url) => insertImageAsset(url, img.name || '剪贴板图片')).catch(() => {});
+        pasteImageFileAsAsset(img);
         return;
       }
     }
@@ -3349,7 +3372,8 @@
       html += '</div>';
     }
     html += '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-grid"' + (s.grid ? ' checked' : '') + ' style="width:16px;height:16px"> 显示点阵网格</label>' +
-      '<label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-snap"' + (s.snapGrid ? ' checked' : '') + ' style="width:16px;height:16px"> 拖动时吸附网格</label></div>';
+      '<label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-snap"' + (s.snapGrid ? ' checked' : '') + ' style="width:16px;height:16px"> 拖动时吸附网格</label></div>' +
+      '<div class="field-row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f-close-prompt"' + (s.closePrompt !== false ? ' checked' : '') + ' style="width:16px;height:16px"> 关闭时提示保存未保存的修改</label></div>';
     html += '<div class="sheet-foot"><button class="btn tonal" id="font-reset">恢复默认</button></div>';
     html += '</aside>';
     openOverlay(html, true);
@@ -3369,6 +3393,7 @@
       lineHeight: clamp(parseFloat($('#f-line-height').value) || 1.6, 1.0, 3.0),
       grid: $('#f-grid').checked,
       snapGrid: $('#f-snap').checked,
+      closePrompt: $('#f-close-prompt') ? $('#f-close-prompt').checked : true,
     });
     const apply = () => {
       const cur = state.doc.settings;
@@ -3391,6 +3416,7 @@
       $('#f-code-zh').value = ''; $('#f-code-en').value = ''; $('#f-code-size').value = 13;
       $('#f-line-height').value = 1.6;
       $('#f-grid').checked = true; $('#f-snap').checked = false;
+      const cp = $('#f-close-prompt'); if (cp) cp.checked = true;
       apply();
     });
   }
@@ -3656,6 +3682,7 @@
       if (!path) return false;
       state.doc.view = { x: state.view.x, y: state.view.y, scale: state.view.scale };
       await ipc('writeknf', path + '\n' + JSON.stringify(state.doc));
+      state.docPath = path;
       state.fileDirty = false;
       showToast('已保存：' + path);
       return true;
@@ -3672,6 +3699,7 @@
       if (!path) return;
       const text = await ipc('readknf', path);
       const data = JSON.parse(text);
+      state.docPath = path;
       if (!data || !Array.isArray(data.blocks)) throw new Error('文件格式不正确');
       state.doc.title = typeof data.title === 'string' && data.title ? data.title : '未命名画布';
       state.doc.blocks = data.blocks;
@@ -4197,7 +4225,7 @@
       if (window.ipc) ipc('winclose', '').catch(() => {});
     }
     window.__onCloseRequest = async function () {
-      if (closingNow || !state.fileDirty) { await flushAndClose(); return; }
+      if (closingNow || !state.fileDirty || state.doc.settings.closePrompt === false) { await flushAndClose(); return; }
       const choice = await new Promise((resolve) => {
         modalCancel = () => resolve('cancel');
         openOverlay('<div class="dialog dialog-sm" role="alertdialog"><h2>保存更改</h2><p class="dialog-sub">当前画布有未保存为 .knf 文件的修改，关闭前是否保存？</p>' +

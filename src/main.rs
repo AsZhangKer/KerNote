@@ -245,6 +245,83 @@ fn serve_asset(
     resp.body(std::borrow::Cow::Owned(buf)).unwrap()
 }
 
+fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(s.len() * 3 / 4 + 3);
+    let mut buf: u32 = 0;
+    let mut bits: u32 = 0;
+    for &c in s.as_bytes() {
+        if c == b'=' || c == b'\n' || c == b'\r' || c == b' ' {
+            continue;
+        }
+        let v = val(c).ok_or("base64 解码失败")? as u32;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// 把 data URL 写成文件：<dir>/KerNote.File/<name>。dir 为空时落在自动保存目录
+fn save_asset_from_data_url(dir: &str, name: &str, data_url: &str) -> Result<String, String> {
+    let (meta, b64) = data_url.split_once(',').ok_or("数据格式错误")?;
+    let ext = if meta.contains("image/png") {
+        "png"
+    } else if meta.contains("image/jpeg") {
+        "jpg"
+    } else if meta.contains("image/gif") {
+        "gif"
+    } else if meta.contains("image/webp") {
+        "webp"
+    } else if meta.contains("image/bmp") {
+        "bmp"
+    } else if meta.contains("video/mp4") {
+        "mp4"
+    } else if meta.contains("video/webm") {
+        "webm"
+    } else {
+        "bin"
+    };
+    let bytes = base64_decode(b64.trim())?;
+    let base_dir = if dir.trim().is_empty() {
+        data_dir()
+    } else {
+        PathBuf::from(dir)
+    };
+    let folder = base_dir.join("KerNote.File");
+    fs::create_dir_all(&folder).map_err(|e| format!("无法创建目录: {e}"))?;
+    let clean: String = name
+        .chars()
+        .map(|c| if "\\/:*?\"<>|\0".contains(c) { '_' } else { c })
+        .collect();
+    let clean = clean.trim().to_string();
+    let (stem, has_ext) = match clean.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && !e.is_empty() => (s.to_string(), true),
+        _ => (if clean.is_empty() { "clipboard".to_string() } else { clean }, false),
+    };
+    let fname = if has_ext { format!("{stem}.{ext}") } else { format!("{stem}.{ext}") };
+    let mut target = folder.join(&fname);
+    let mut n = 2u32;
+    while target.exists() {
+        target = folder.join(format!("{stem}_{n}.{ext}"));
+        n += 1;
+    }
+    fs::write(&target, &bytes).map_err(|e| format!("写入失败: {e}"))?;
+    Ok(target.to_string_lossy().into_owned().replace('\\', "/"))
+}
+
 fn read_text_capped(path: &Path) -> Result<String, String> {
     let meta = fs::metadata(path).map_err(|e| format!("无法读取文件: {e}"))?;
     if meta.len() > 4 * 1024 * 1024 {
@@ -1376,6 +1453,26 @@ fn main() {
                         let _ = webview.evaluate_script(&format!(
                             "window.__ipcResolve && window.__ipcResolve({id}, true, '')"
                         ));
+                    }
+                    "saveasset" => {
+                        let mut it = payload.splitn(3, '\n');
+                        let dir = it.next().unwrap_or("");
+                        let name = it.next().unwrap_or("");
+                        let url = it.next().unwrap_or("");
+                        match save_asset_from_data_url(dir, name, url) {
+                            Ok(p) => {
+                                let _ = webview.evaluate_script(&format!(
+                                    "window.__ipcResolve && window.__ipcResolve({id}, true, {})",
+                                    js_string(&p)
+                                ));
+                            }
+                            Err(e) => {
+                                let _ = webview.evaluate_script(&format!(
+                                    "window.__ipcResolve && window.__ipcResolve({id}, false, {})",
+                                    js_string(&e)
+                                ));
+                            }
+                        }
                     }
                     "dlgsaveas" => {
                         let path = save_as_dialog(&payload).unwrap_or_default();
