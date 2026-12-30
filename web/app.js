@@ -3311,7 +3311,7 @@
       if (it.children) {
         html += '<div class="ctx-item has-sub' + (it.disabled ? ' disabled' : '') + '" data-path="' + i + '">' +
           (it.icon ? window.ICONS.svg(it.icon, 15) : '<span style="width:15px"></span>') +
-          '<span>' + it.label + '</span><span class="ctx-arrow">' + window.ICONS.svg('down', 13) + '</span>' +
+          '<span>' + it.label + '</span><span class="ctx-arrow">&gt;</span>' +
           '<div class="ctx-sub">' + it.children.map((c, j) => '<div class="ctx-item" data-path="' + i + '.' + j + '"><span>' + c.label + '</span></div>').join('') + '</div></div>';
         return;
       }
@@ -3327,8 +3327,21 @@
         const sub = p.querySelector('.ctx-sub');
         if (!sub) return;
         sub.style.left = '';
-        const r = sub.getBoundingClientRect();
-        if (r.right > window.innerWidth - 4) sub.style.left = 'auto';
+        sub.style.right = '';
+        sub.style.top = '';
+        sub.style.bottom = '';
+        let r = sub.getBoundingClientRect();
+        // 右侧放不下时翻到主菜单左边显示
+        if (r.right > window.innerWidth - 6) {
+          sub.style.left = 'auto';
+          sub.style.right = 'calc(100% + 2px)';
+          r = sub.getBoundingClientRect();
+        }
+        // 底部放不下时往上贴
+        if (r.bottom > window.innerHeight - 6) {
+          sub.style.top = 'auto';
+          sub.style.bottom = '-6px';
+        }
       });
     });
     const mw = ctxMenu.offsetWidth, mh = ctxMenu.offsetHeight;
@@ -4324,6 +4337,20 @@
       if (box && !box.hidden && !(e.target.closest && (e.target.closest('#search-box') || e.target.closest('#btn-search')))) closeSearch();
     }, true);
     propsPanel.addEventListener('focusin', () => { if (state.editing) exitEditing(); });
+
+    // 右侧栏整块区域右键都打开“排序方式 / 分组依据”自绘菜单（包括空白处和标题）
+    $('#rightbar').addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openListMenu(e.clientX, e.clientY);
+    });
+    // 兜底：除输入框外不再弹出 WebView 默认的“返回/刷新/另存为”菜单
+    document.addEventListener('contextmenu', (e) => {
+      if (e.defaultPrevented) return;
+      const t = e.target;
+      if (t && t.closest && t.closest('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+    });
 
     // 顶栏
     $('#btn-undo').addEventListener('click', undo);
