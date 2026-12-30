@@ -82,7 +82,7 @@ target\release\KerNote.exe
 
 ### 文件
 
-- `.knf`（JSON）包含块、连接线、资源路径、设置和视图。顶栏按钮保存和加载。
+- `.knf`（JSON）包含块、连接线、资源路径、设置和视图。顶栏“导出”和“加载”按钮读写。
 - 自动保存到 `%APPDATA%\KerNote\autosave.json`，写入前先写临时文件再改名。
 
 ## 快捷键（默认值，可在设置里改）
@@ -100,7 +100,7 @@ target\release\KerNote.exe
 | 复制 / 剪切 / 粘贴 / 副本 | Ctrl + C / X / V / D |
 | 撤销 / 重做 | Ctrl + Z / Ctrl + Shift + Z |
 | 切换 Markdown 源码 | Ctrl + / |
-| 保存 .knf | Ctrl + S |
+| 导出 .knf | Ctrl + S |
 | 新建文本块 | 双击空白处 |
 | 编辑块 | 双击块 |
 | 取消工具 / 退出编辑 | Esc |

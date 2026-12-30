@@ -74,7 +74,7 @@
     { key: 'fitAll', label: '缩放到全部内容', def: 'Shift+1' },
     { key: 'fitSelection', label: '缩放到选中内容', def: 'Shift+2' },
     { key: 'toggleMd', label: '切换 Markdown 源码与渲染', def: 'Ctrl+/' },
-    { key: 'save', label: '保存', def: 'Ctrl+S' },
+    { key: 'save', label: '导出（.knf）', def: 'Ctrl+S' },
     { key: 'origin', label: '定位回原点 (0,0)', def: 'Ctrl+=' },
     { key: 'goto', label: '跳转到坐标', def: 'Ctrl+J' },
   ];
@@ -3741,7 +3741,7 @@
   }
 
   async function saveKnf() {
-    if (!window.ipc) { showToast('仅桌面端支持保存为 .knf'); return false; }
+    if (!window.ipc) { showToast('仅桌面端支持导出为 .knf'); return false; }
     try {
       const suggested = String(state.doc.title || '未命名画布').replace(/[\\/:*?"<>|]/g, '_');
       const path = await ipc('dlgsave', suggested);
@@ -3750,10 +3750,10 @@
       await ipc('writeknf', path + '\n' + JSON.stringify(state.doc));
       state.docPath = path;
       state.fileDirty = false;
-      showToast('已保存：' + path);
+      showToast('已导出：' + path);
       return true;
     } catch (e) {
-      showToast('保存失败：' + ((e && e.message) || '未知原因'));
+      showToast('导出失败：' + ((e && e.message) || '未知原因'));
       return false;
     }
   }

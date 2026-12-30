@@ -490,7 +490,7 @@ fn knf_dialog(save: bool, default_name: &str) -> Option<String> {
     let filter: Vec<u16> = "KerNote 文件 (*.knf)\0*.knf\0所有文件 (*.*)\0*.*\0\0"
         .encode_utf16()
         .collect();
-    let title_text = if save { "保存 KerNote 文件" } else { "打开 KerNote 文件" };
+    let title_text = if save { "导出 KerNote 文件" } else { "打开 KerNote 文件" };
     let title: Vec<u16> = title_text.encode_utf16().chain(std::iter::once(0)).collect();
     let def_ext: Vec<u16> = "knf\0".encode_utf16().collect();
     let mut file_buf: Vec<u16> = vec![0u16; 4096];
