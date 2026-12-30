@@ -936,6 +936,7 @@
     if (b) renderBlock(b);
     updateHandles();
     scheduleSave();
+    saveNow();
   }
 
   // ============ 选择 ============
@@ -1407,6 +1408,8 @@
     if (overBlock) return;
     if (e.button !== 0) return;
     if (state.editing) exitEditing();
+    // 点击空白处：把刚才的修改立即落盘（不用等防抖计时）
+    saveNow();
     // 左侧已选中某个绘图工具：按住拖动拉出矩形来创建对应内容块
     if (CREATE_TOOLS[state.tool]) {
       const type = state.tool;
@@ -1585,6 +1588,7 @@
     if (e.target.closest && e.target.closest('#props')) return;
     if (e.target.closest && e.target.closest('.block')) return;
     e.preventDefault();
+    saveNow();
     if (state.selection.size) setSelection([]);
     showCtxMenu(e.clientX, e.clientY, 'canvas');
   }
@@ -4002,8 +4006,15 @@
     emptyHint.hidden = state.doc.blocks.length > 0;
   }
 
-  function init() {
-    const saved = window.__INITIAL_STATE__;
+  async function init() {
+    // 优先从磁盘读最新的自动保存（页面刷新后不会退回启动时的旧快照）
+    let saved = window.__INITIAL_STATE__;
+    if (window.ipc) {
+      try {
+        const t = await ipc('loadautosave', '');
+        if (t) saved = JSON.parse(t);
+      } catch (e) { /* 读不到就用启动时注入的状态 */ }
+    }
     let hasSaved = false;
     if (saved && typeof saved === 'object' && Array.isArray(saved.blocks)) {
       hasSaved = true;

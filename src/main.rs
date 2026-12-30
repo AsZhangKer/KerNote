@@ -1600,6 +1600,13 @@ fn main() {
                             }
                         }
                     }
+                    "loadautosave" => {
+                        let text = fs::read_to_string(autosave_path()).unwrap_or_default();
+                        let _ = webview.evaluate_script(&format!(
+                            "window.__ipcResolve && window.__ipcResolve({id}, true, {})",
+                            js_string(&text)
+                        ));
+                    }
                     "readknf" => match fs::read_to_string(&payload) {
                         Ok(text) => {
                             let _ = webview.evaluate_script(&format!(
