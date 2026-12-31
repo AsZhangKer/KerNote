@@ -474,7 +474,11 @@
     const out = [];
     let i = 0;
     const listRe = /^ {0,3}([-*+]|\d+[.)])\s+(.*)$/;
+    // 安全阀：任何异常输入都不允许把渲染卡死
+    let guard = 0;
+    const maxSteps = lines.length * 8 + 500;
     while (i < lines.length) {
+      if (++guard > maxSteps) break;
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
 
@@ -561,7 +565,14 @@
         buf.push(cur);
         i++;
       }
-      if (buf.length) out.push('<p>' + inline(buf.join('\n')) + '</p>');
+      if (buf.length) {
+        out.push('<p>' + inline(buf.join('\n')) + '</p>');
+      } else {
+        // 段落在第一行就中断（比如以 ``` 开头但不是合法围栏的行）：按普通段落吃掉这一行，
+        // 否则 i 不前进会死循环
+        out.push('<p>' + inline(line) + '</p>');
+        i++;
+      }
     }
     return out.join('\n');
   }
@@ -611,8 +622,9 @@
   function inlineLight(s) {
     let t = esc(s);
     const codes = [];
-    t = t.replace(/`([^`]+)`/g, function (m, c) {
-      codes.push('<span class="tk-inline-code">' + c + '</span>');
+    // 行内代码只占位，不做任何格式化样式（编辑时保持原样文本，反引号也原样保留）
+    t = t.replace(/`([^`]+)`/g, function (m) {
+      codes.push(m);
       return '\u0000' + (codes.length - 1) + '\u0000';
     });
     t = t.replace(/(\*\*|__)(.+?)\1/g, '<span class="tk-bold">$1$2$1</span>');
