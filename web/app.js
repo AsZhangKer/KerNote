@@ -3363,6 +3363,16 @@
       if (state.clipboard && state.clipboard.blocks) items.push({ icon: '', label: '粘贴', kbd: 'Ctrl+V', fn: pasteClipboard });
       items.push({ icon: 'copy', label: '复制副本', kbd: 'Ctrl+D', fn: duplicateSelection });
       items.push({ icon: '', label: '标签', fn: openTagDialog });
+      if (single && ['text', 'markdown', 'code'].includes(single.type)) {
+        items.push({
+          label: '修改类型',
+          children: [
+            { label: '转为纯文本块' + (single.type === 'text' ? '  ✓' : ''), fn: () => convertBlockType(single, 'text') },
+            { label: '转为代码块' + (single.type === 'code' ? '  ✓' : ''), fn: () => convertBlockType(single, 'code') },
+            { label: '转为Markdown块' + (single.type === 'markdown' ? '  ✓' : ''), fn: () => convertBlockType(single, 'markdown') },
+          ],
+        });
+      }
       const mp = single ? mediaPathOf(single) : '';
       if (mp) {
         items.push({ sep: true });
