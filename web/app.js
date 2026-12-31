@@ -3384,6 +3384,7 @@
         items.push({ sep: true });
         items.push({ icon: 'save', label: label, fn: () => exportBlockAsFile(single) });
       }
+      if (sel.length >= 2) items.push({ icon: '', label: '全部贴合', fn: packSelectedBlocks });
       if (selectionCanGroup()) items.push({ icon: 'group', label: '组合块', fn: groupSelection });
       if (selectedBlocks().some((b) => b.groupId)) items.push({ icon: 'ungroup', label: '拆分组合', fn: ungroupSelection });
       items.push({ sep: true });
@@ -3510,6 +3511,64 @@
   }
 
   // ============ 块组合 ============
+  // 全部贴合：把选中的多个块（组合块按整组算一个单元）按原顺序流式排布，
+  // 彼此紧贴、无缝隙不重叠，整体锚定在原包围框左上角，行宽沿用原包围框宽度
+  function packSelectedBlocks() {
+    const sel = selectedBlocks();
+    if (sel.length < 2) return;
+    // 拆成单元：组合块整组一个单元，普通块各自一个单元
+    const units = [];
+    const seenGroups = new Set();
+    for (const b of sel) {
+      if (b.groupId) {
+        if (seenGroups.has(b.groupId)) continue;
+        seenGroups.add(b.groupId);
+        const members = groupMembers(b.groupId);
+        if (!members.length) continue;
+        let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        for (const m of members) {
+          x1 = Math.min(x1, m.x); y1 = Math.min(y1, m.y);
+          x2 = Math.max(x2, m.x + m.w); y2 = Math.max(y2, m.y + m.h);
+        }
+        units.push({ members, x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+      } else {
+        units.push({ members: [b], x: b.x, y: b.y, w: b.w, h: b.h });
+      }
+    }
+    if (units.length < 2) { showToast('请至少选择两个独立的块或组合'); return; }
+    const snap = snapshot();
+    const minX = Math.min(...units.map((u) => u.x));
+    const minY = Math.min(...units.map((u) => u.y));
+    const maxX = Math.max(...units.map((u) => u.x + u.w));
+    const rowMaxW = Math.max(1, maxX - minX);
+    units.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    let cx = minX, cy = minY, rowH = 0;
+    for (const u of units) {
+      if (cx > minX && cx + u.w > minX + rowMaxW + 0.5) {
+        cx = minX;
+        cy += rowH;
+        rowH = 0;
+      }
+      const dx = Math.round(cx - u.x);
+      const dy = Math.round(cy - u.y);
+      for (const m of u.members) {
+        m.x += dx;
+        m.y += dy;
+        const el = blockEls.get(m.id);
+        if (el) { el.style.left = m.x + 'px'; el.style.top = m.y + 'px'; }
+        syncNameLabel(m);
+      }
+      cx += u.w;
+      rowH = Math.max(rowH, u.h);
+    }
+    pushUndo(snap);
+    scheduleSave();
+    updateHandles();
+    renderConnectors();
+    updatePropsValues();
+    showToast('已贴合 ' + sel.length + ' 个块');
+  }
+
   function groupMembers(groupId) {
     return state.doc.blocks.filter((b) => b.groupId === groupId);
   }
