@@ -3530,27 +3530,76 @@
           x1 = Math.min(x1, m.x); y1 = Math.min(y1, m.y);
           x2 = Math.max(x2, m.x + m.w); y2 = Math.max(y2, m.y + m.h);
         }
-        units.push({ members, x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+        units.push({ members, x: x1, y: y1, ox: x1, oy: y1, w: x2 - x1, h: y2 - y1 });
       } else {
-        units.push({ members: [b], x: b.x, y: b.y, w: b.w, h: b.h });
+        units.push({ members: [b], x: b.x, y: b.y, ox: b.x, oy: b.y, w: b.w, h: b.h });
       }
     }
     if (units.length < 2) { showToast('请至少选择两个独立的块或组合'); return; }
     const snap = snapshot();
-    const minX = Math.min(...units.map((u) => u.x));
-    const minY = Math.min(...units.map((u) => u.y));
-    const maxX = Math.max(...units.map((u) => u.x + u.w));
-    const rowMaxW = Math.max(1, maxX - minX);
-    units.sort((a, b) => (a.y - b.y) || (a.x - b.x));
-    let cx = minX, cy = minY, rowH = 0;
+    // 最小调整度优先：以最靠中心（包围框中心）的单元为锚点原地不动，
+    // 其余单元按“离已贴合群体最近”的顺序逐个并入，在已贴合单元的四条边上
+    // 找不重叠且位移最小的贴靠位置
+    let cx0 = 0, cy0 = 0;
+    for (const u of units) { cx0 += u.x + u.w / 2; cy0 += u.y + u.h / 2; }
+    cx0 /= units.length; cy0 /= units.length;
+    let anchor = units[0];
+    let bestD = Infinity;
     for (const u of units) {
-      if (cx > minX && cx + u.w > minX + rowMaxW + 0.5) {
-        cx = minX;
-        cy += rowH;
-        rowH = 0;
+      const d = Math.abs(u.x + u.w / 2 - cx0) + Math.abs(u.y + u.h / 2 - cy0);
+      if (d < bestD) { bestD = d; anchor = u; }
+    }
+    const placed = [anchor];
+    const rest = units.filter((u) => u !== anchor);
+    const overlap = (a, b) => a.x < b.x + b.w - 0.5 && a.x + a.w > b.x + 0.5 && a.y < b.y + b.h - 0.5 && a.y + a.h > b.y + 0.5;
+    const rectOf = (u, x, y) => ({ x: x, y: y, w: u.w, h: u.h });
+    const distTo = (u, p) => {
+      const dx = Math.max(p.x - (u.x + u.w), u.x - (p.x + p.w), 0);
+      const dy = Math.max(p.y - (u.y + u.h), u.y - (p.y + p.h), 0);
+      return dx + dy;
+    };
+    while (rest.length) {
+      // 取离已贴合群体最近的单元
+      let pickIdx = 0, pickD = Infinity;
+      for (let k = 0; k < rest.length; k++) {
+        let d = Infinity;
+        for (const p of placed) d = Math.min(d, distTo(rest[k], p));
+        if (d < pickD) { pickD = d; pickIdx = k; }
       }
-      const dx = Math.round(cx - u.x);
-      const dy = Math.round(cy - u.y);
+      const u = rest.splice(pickIdx, 1)[0];
+      let best = null;
+      const tryCand = (nx, ny) => {
+        const r = rectOf(u, nx, ny);
+        for (const p of placed) if (overlap(r, p)) return;
+        const cost = Math.abs(nx - u.x) + Math.abs(ny - u.y);
+        if (!best || cost < best.cost) best = { x: nx, y: ny, cost: cost };
+      };
+      for (const p of placed) {
+        // 贴右边：x 固定，y 取原 y / 对齐 p 顶 / 对齐 p 底
+        for (const y of [u.y, p.y, p.y + p.h - u.h]) tryCand(p.x + p.w, y);
+        // 贴左边
+        for (const y of [u.y, p.y, p.y + p.h - u.h]) tryCand(p.x - u.w, y);
+        // 贴下边：y 固定，x 取原 x / 对齐 p 左 / 对齐 p 右
+        for (const x of [u.x, p.x, p.x + p.w - u.w]) tryCand(x, p.y + p.h);
+        // 贴上边
+        for (const x of [u.x, p.x, p.x + p.w - u.w]) tryCand(x, p.y - u.h);
+      }
+      if (!best) {
+        // 兜底：放到最右侧单元右边，尽量保持原 y
+        let maxR = -Infinity, ry = u.y;
+        for (const p of placed) {
+          if (p.x + p.w > maxR) { maxR = p.x + p.w; ry = p.y; }
+        }
+        best = { x: maxR, y: ry, cost: 0 };
+      }
+      u.x = Math.round(best.x);
+      u.y = Math.round(best.y);
+      placed.push(u);
+    }
+    for (const u of units) {
+      const dx = Math.round(u.x - u.ox);
+      const dy = Math.round(u.y - u.oy);
+      if (!dx && !dy) continue;
       for (const m of u.members) {
         m.x += dx;
         m.y += dy;
@@ -3558,8 +3607,6 @@
         if (el) { el.style.left = m.x + 'px'; el.style.top = m.y + 'px'; }
         syncNameLabel(m);
       }
-      cx += u.w;
-      rowH = Math.max(rowH, u.h);
     }
     pushUndo(snap);
     scheduleSave();
