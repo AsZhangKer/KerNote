@@ -3552,6 +3552,14 @@
     const placed = [anchor];
     const rest = units.filter((u) => u !== anchor);
     const overlap = (a, b) => a.x < b.x + b.w - 0.5 && a.x + a.w > b.x + 0.5 && a.y < b.y + b.h - 0.5 && a.y + a.h > b.y + 0.5;
+    // 真正“贴边”：要么左右边贴着且纵向有重叠，要么上下边贴着且横向有重叠
+    const touching = (a, b) => {
+      const yOv = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      const xOv = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const adjX = Math.abs(a.x - (b.x + b.w)) <= 0.5 || Math.abs(b.x - (a.x + a.w)) <= 0.5;
+      const adjY = Math.abs(a.y - (b.y + b.h)) <= 0.5 || Math.abs(b.y - (a.y + a.h)) <= 0.5;
+      return (adjX && yOv > 0.5) || (adjY && xOv > 0.5);
+    };
     const rectOf = (u, x, y) => ({ x: x, y: y, w: u.w, h: u.h });
     const distTo = (u, p) => {
       const dx = Math.max(p.x - (u.x + u.w), u.x - (p.x + p.w), 0);
@@ -3570,7 +3578,13 @@
       let best = null;
       const tryCand = (nx, ny) => {
         const r = rectOf(u, nx, ny);
-        for (const p of placed) if (overlap(r, p)) return;
+        let contact = false;
+        for (const p of placed) {
+          if (overlap(r, p)) return;
+          if (touching(r, p)) contact = true;
+        }
+        // 必须真的和已贴合群体贴边，不能只是“不重叠”地悬空在远处
+        if (!contact) return;
         const cost = Math.abs(nx - u.x) + Math.abs(ny - u.y);
         if (!best || cost < best.cost) best = { x: nx, y: ny, cost: cost };
       };
